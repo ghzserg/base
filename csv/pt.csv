@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;Calibração da mesa sem temperatura desligada
 Bed calibration with temperature off;Calibração da mesa com temperatura desligada
 Bed mesh {mesh} loaded;Malha da mesa {mesh} carregada
+Bed mesh {mesh} not found;Malha da mesa {mesh} não encontrada
 Bed mesh {mesh} not found. Loaded auto profile;Malha da mesa {mesh} não encontrada. Perfil automático carregado
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;Malha da mesa {mesh} não encontrada. Perfil MESH_DATA carregado
 Bed PID calibration;Calibração PID da mesa

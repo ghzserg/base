@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;Kalibrace podložky bez vypnutí teploty
 Bed calibration with temperature off;Kalibrace podložky s vypnutím teploty
 Bed mesh {mesh} loaded;Síť podložky {mesh} načtena
+Bed mesh {mesh} not found;Síť podložky {mesh} nenalezena
 Bed mesh {mesh} not found. Loaded auto profile;Síť podložky {mesh} nenalezena. Načten automatický profil
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;Síť podložky {mesh} nenalezena. Načten profil MESH_DATA
 Bed PID calibration;Kalibrace PID podložky

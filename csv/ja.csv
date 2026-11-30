@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;温度をオフにせずにベッド校正
 Bed calibration with temperature off;温度オフ状態でのベッド校正
 Bed mesh {mesh} loaded;ベッドメッシュ{mesh}を読み込み
+Bed mesh {mesh} not found;ベッドメッシュ{mesh}が見つかりません
 Bed mesh {mesh} not found. Loaded auto profile;ベッドメッシュ{mesh}が見つかりません。autoプロファイルを読み込み
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;ベッドメッシュ{mesh}が見つかりません。MESH_DATAプロファイルを読み込み
 Bed PID calibration;ベッドPID校正

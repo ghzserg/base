@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;온도 유지 베드 보정
 Bed calibration with temperature off;온도 끈 상태 베드 보정
 Bed mesh {mesh} loaded;베드 메시 {mesh} 로드됨
+Bed mesh {mesh} not found;베드 메시 {mesh} 없음
 Bed mesh {mesh} not found. Loaded auto profile;베드 메시 {mesh} 없음. auto 프로필 로드됨
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;베드 메시 {mesh} 없음. MESH_DATA 프로필 로드됨
 Bed PID calibration;베드 PID 보정

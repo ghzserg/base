@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;Калибровка стола без выключения температуры
 Bed calibration with temperature off;Калибровка стола с выключением температуры
 Bed mesh {mesh} loaded;Карта стола {mesh} загружена
+Bed mesh {mesh} not found;Карта стола {mesh} не найдена
 Bed mesh {mesh} not found. Loaded auto profile;Карта стола {mesh} не найдена. Загружена карта auto
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;Карта стола {mesh} не найдена. Загружена карта MESH_DATA
 Bed PID calibration;Калибровка PID стола
