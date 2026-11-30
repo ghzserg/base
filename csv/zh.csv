@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;不关闭温度的打印床校准
 Bed calibration with temperature off;关闭温度的打印床校准
 Bed mesh {mesh} loaded;床面网格{mesh}已加载
+Bed mesh {mesh} not found;未找到床面网格{mesh}
 Bed mesh {mesh} not found. Loaded auto profile;未找到床面网格{mesh}。已加载auto配置
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;未找到床面网格{mesh}。已加载MESH_DATA配置
 Bed PID calibration;打印床PID校准

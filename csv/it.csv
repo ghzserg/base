@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;Calibrazione del piatto senza spegnere la temperatura
 Bed calibration with temperature off;Calibrazione del piatto con spegnimento della temperatura
 Bed mesh {mesh} loaded;Griglia del piatto {mesh} caricata
+Bed mesh {mesh} not found;Griglia del piatto {mesh} non trovata
 Bed mesh {mesh} not found. Loaded auto profile;Griglia del piatto {mesh} non trovata. Caricato profilo automatico
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;Griglia del piatto {mesh} non trovata. Caricato profilo MESH_DATA
 Bed PID calibration;Calibrazione PID del piatto

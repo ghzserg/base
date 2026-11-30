@@ -20,6 +20,7 @@ Bed calibration. Profile {profile}. Extruder temp: {extruder_temp} / Bed temp: {
 Bed calibration without temperature off;Sıcaklık kapatılmadan yatak kalibrasyonu
 Bed calibration with temperature off;Sıcaklık kapatılarak yatak kalibrasyonu
 Bed mesh {mesh} loaded;Yatak ağı {mesh} yüklendi
+Bed mesh {mesh} not found;Yatak ağı {mesh} bulunamadı
 Bed mesh {mesh} not found. Loaded auto profile;Yatak ağı {mesh} bulunamadı. Otomatik profil yüklendi
 Bed mesh {mesh} not found. Loaded MESH_DATA profile;Yatak ağı {mesh} bulunamadı. MESH_DATA profili yüklendi
 Bed PID calibration;Yatak PID Kalibrasyonu
