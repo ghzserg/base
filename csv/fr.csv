@@ -147,7 +147,7 @@ Interrupted print detected;Impression interrompue détectée
 is not hot enough;n'est pas assez chaud
 KAMP: disabled;KAMP : désactivé
 KAMP: enabled;KAMP : activé
-KAMP started SKIP_LEVELING={skip_leveling} FORCE_KAMP={force_kamp};KAMP démarré avec SKIP_LEVELING={skip_leveling} FORCE_KAMP={force_kamp}
+KAMP started FORCE_KAMP={force_kamp};KAMP démarré avec FORCE_KAMP={force_kamp}
 Klipper process priority (1-min, 40-max): {znice};Priorité du processus Klipper (1-40) : {znice}
 LED brightness at power on: {zled};Luminosité LED au démarrage : {zled}
 Left;Gauche
@@ -278,9 +278,6 @@ SKEW correction disabled;Correction SKEW désactivée
 SKEW correction enabled. Profile skew_profile;Correction SKEW activée. Profil skew_profile
 SKEW: disabled;SKEW : désactivé
 SKEW: enabled;SKEW : activé
-Skip bed leveling: disabled;Ignorer le nivellement : désactivé
-Skip bed leveling: enabled;Ignorer le nivellement : activé
-Skipping bed leveling. SKIP_LEVELING={skip_leveling};Nivellement ignoré. SKIP_LEVELING={skip_leveling}
 SSH restart;Redémarrage SSH
 Started MD5 check {filename};Vérification MD5 démarrée pour {filename}
 Start fluidd/mainsail and moonraker after STOP_ZMOD;Démarrer fluidd/mainsail et moonraker après STOP_ZMOD
