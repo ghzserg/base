@@ -116,6 +116,7 @@ Filament management;Filament management
 Filament runout detected;Filament runout detected
 Filament runout or jam detected;Filament runout or jam detected
 Filament jam detected;Filament jam detected
+Spaghetti detected;Spaghetti detected
 Filament runout. Pausing in 30 seconds;Filament runout. Pausing in 30 seconds
 File {filename} contains arc commands (G2, G3). Disable them. In Orca: Process Profile -> Arc Approximation -> Uncheck;File {filename} contains arc commands (G2, G3). Disable them. In Orca: Process Profile -> Arc Approximation -> Uncheck
 File {filename} has no MD5 checksum. Enable it in Orca. https://wiki.zmod.link/Recommendations/;File {filename} has no MD5 checksum. Enable it in Orca. https://wiki.zmod.link/Recommendations/
