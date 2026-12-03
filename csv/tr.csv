@@ -116,6 +116,7 @@ Filament management;Filament yönetimi
 Filament runout detected;Filament bitti algılandı
 Filament runout or jam detected;Filament bitti veya sıkıştı algılandı
 Filament jam detected;Filament sıkışması algılandı
+Spaghetti detected;Spagetti algılandı
 Filament runout. Pausing in 30 seconds;Filament bitti. 30 saniye içinde duraklatılacak
 File {filename} contains arc commands (G2, G3). Disable them. In Orca: Process Profile -> Arc Approximation -> Uncheck;{filename} dosyasında ark komutları (G2, G3) bulundu. Bunları devre dışı bırakın. Orca'da: İşlem Profili -> Ark Yaklaşımı -> İşareti kaldırın.
 File {filename} has no MD5 checksum. Enable it in Orca. https://wiki.zmod.link/Recommendations/;{filename} dosyasında MD5 sağlama toplamı yok. Orca'da etkinleştirin. https://wiki.zmod.link/Recommendations/
