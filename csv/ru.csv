@@ -265,7 +265,7 @@ Saved data deleted;Сохраненные данные удалены
 Save Fluidd/Mainsail button changes;Сохранять изменения кнопок Fluidd/Mainsail
 Save parameters without stock screen freeze;Сохранить параметры без зависания родного экрана
 Save Z-Mod parameters;Сохранить параметры Z-Mod
-Save Z-Offset;Сохранение Z-Offset
+Save Z-Offset;Сохранять Z-Offset
 Saving controlled by native screen;Сохранение управляется родным экраном
 Schreider purge code from top-right to bottom;Код очистки от Шрейдера справа сверху вниз
 Select action;Что сделать?
@@ -481,3 +481,4 @@ Native shapers;Родные шейперы
 Klipper New shapers;Шейперы Klipper New
 Do not restore acceleration;Не восстанавливать ускорения
 Restore acceleration;Восстанавливать ускорения
+Don't save Z-Offset;Не сохранять Z-Offset
