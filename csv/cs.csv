@@ -486,3 +486,6 @@ Do not restore acceleration;Neobnovovat zrychlení
 Restore acceleration;Obnovovat zrychlení
 Don't save Z-Offset;Neukládat Z-Offset
 Invalid chamber temperature:;Neplatná teplota komory:
+No valid probe points in bed mesh;V mapě podložky nejsou platné měřicí body
+open;rozepnutý
+No active tool;Žádný aktivní nástroj

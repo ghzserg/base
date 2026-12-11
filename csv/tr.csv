@@ -486,3 +486,6 @@ Do not restore acceleration;İvmeyi geri yükleme
 Restore acceleration;İvmeyi geri yükle
 Don't save Z-Offset;Z-Offset'ı kaydetme
 Invalid chamber temperature:;Geçersiz hazne sıcaklığı:
+No valid probe points in bed mesh;Tabla ağında geçerli ölçüm noktası yok
+open;açık
+No active tool;Etkin takım yok

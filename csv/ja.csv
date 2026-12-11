@@ -486,3 +486,6 @@ Do not restore acceleration;加速度を復元しない
 Restore acceleration;加速度を復元する
 Don't save Z-Offset;Zオフセットを保存しない
 Invalid chamber temperature:;チャンバー温度が無効です:
+No valid probe points in bed mesh;ベッドメッシュに有効な測定点がありません
+open;開放
+No active tool;有効なツールがありません

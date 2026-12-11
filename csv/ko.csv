@@ -486,3 +486,6 @@ Do not restore acceleration;가속도 복원 안 함
 Restore acceleration;가속도 복원
 Don't save Z-Offset;Z-오프셋 저장 안 함
 Invalid chamber temperature:;잘못된 챔버 온도:
+No valid probe points in bed mesh;베드 메시에 유효한 측정 지점이 없습니다
+open;열림
+No active tool;활성 도구 없음
