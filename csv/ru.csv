@@ -483,3 +483,6 @@ Do not restore acceleration;Не восстанавливать ускорени
 Restore acceleration;Восстанавливать ускорения
 Don't save Z-Offset;Не сохранять Z-Offset
 Invalid chamber temperature:;Недопустимая температура камеры:
+No valid probe points in bed mesh;В карте стола нет допустимых точек измерения
+open;разомкнут
+No active tool;Нет установленного инструмента

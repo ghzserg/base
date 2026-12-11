@@ -486,3 +486,6 @@ Do not restore acceleration;No restaurar aceleración
 Restore acceleration;Restaurar aceleración
 Don't save Z-Offset;No guardar Z-Offset
 Invalid chamber temperature:;Temperatura de cámara no válida:
+No valid probe points in bed mesh;No hay puntos de sondeo válidos en la malla de la cama
+open;abierto
+No active tool;No hay herramienta activa

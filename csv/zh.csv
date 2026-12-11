@@ -486,3 +486,6 @@ Do not restore acceleration;不恢复加速度
 Restore acceleration;恢复加速度
 Don't save Z-Offset;不保存Z偏移
 Invalid chamber temperature:;无效的腔体温度：
+No valid probe points in bed mesh;热床网格中没有有效的探测点
+open;未触发
+No active tool;没有活动工具

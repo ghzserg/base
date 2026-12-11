@@ -484,3 +484,6 @@ Native shapers;Native shapers
 Klipper New shapers;Klipper New shapers
 Don't save Z-Offset;Don't save Z-Offset
 Invalid chamber temperature:;Invalid chamber temperature:
+No valid probe points in bed mesh;No valid probe points in bed mesh
+open;open
+No active tool;No active tool
