@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import BASE, DEPS, GENERATOR_PYTHON, LANGS, PROFILES, MatrixContext
+from harness import BASE, DEPS, GENERATOR_PYTHON, LANGS, PROFILES, MatrixContext, klipper_dir
 from regression_matrix import (REDUCIBLE, Observation, build_groups, case_id,
                                group_key, plan, read_matrix, resolve, source_key, write_matrix)
 from config_test import ConfigTest
@@ -25,6 +25,7 @@ from kamp_test import KampTest
 from chamber_test import ChamberTest
 from execution_test import ExecutionTest
 from excluded_fans_test import ExcludedFansTest
+from move_queue_test import MoveQueueTest
 from startup_test import StartupTest
 from service_test import ServiceTest
 from display_test import DisplayTest
@@ -56,6 +57,7 @@ GROUPS = (
     ("chamber", ChamberTest),
     ("execution", ExecutionTest),
     ("excluded_fans", ExcludedFansTest),
+    ("move_queue", MoveQueueTest),
     ("service", ServiceTest),
     ("display", DisplayTest),
     ("maintenance", MaintenanceTest),
@@ -127,6 +129,13 @@ def run_cases(tests, observe):
 
 def group_modes(name, matrix):
     # Перевод не является независимым параметром аппаратного поведения.
+    if name == "move_queue":
+        # C-планировщик одинаков для экрана, языка и профилей одного исходника.
+        unique = {}
+        for profile, lang, screen, new in matrix:
+            if not screen:
+                unique.setdefault(klipper_dir(profile, new), (profile, lang, screen, new))
+        return list(unique.values())
     if name == "translations":
         return [(PROFILES[0], lang, False, True) for lang in LANGUAGES]
     if name in ("russian_messages", "russian_color"):

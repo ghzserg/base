@@ -97,6 +97,7 @@ runs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: |
+          /klippy/chelper/
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
@@ -120,6 +121,7 @@ runs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: |
+          /klippy/chelper/
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
