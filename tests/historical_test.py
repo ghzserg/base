@@ -34,6 +34,32 @@ class Mutation:
 # Обратные изменения из реальных коммитов. Для удалённых блоков
 # используются эквивалентные старому поведению выражения.
 MUTATIONS = (
+    Mutation("ifs_early_parking_missing", "zmod#895 / эксперимент", "ifs_early_parking",
+             "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
+             "_MOVE_TO_CUT_PREPARE_POSITION", "# _MOVE_TO_CUT_PREPARE_POSITION",
+             "ifs.early_order"),
+    Mutation("ifs_early_parking_without_clearance", "zmod#895 / эксперимент", "ifs_early_parking",
+             "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
+             'and "xyz" == printer.toolhead.homed_axes\n'
+             'and printer.gcode_move.gcode_position.z + 5 <= 220 %}',
+             'and "xyz" == printer.toolhead.homed_axes and true %}',
+             "ifs.early_clearance"),
+    Mutation("ifs_missing_z_lift", "zmod#895", "ifs_parking",
+             "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
+             "G1 Z{printer.gcode_move.gcode_position.z + 5} F3000",
+             "# G1 Z{printer.gcode_move.gcode_position.z + 5} F3000", "ifs.z_lift"),
+    Mutation("ifs_z_limit", "zmod#895", "ifs_parking",
+             "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
+             'and printer.gcode_move.gcode_position.z + 5 <= 220',
+             'and true', "ifs.z_limit"),
+    Mutation("ifs_cut_prepare_missing", "zmod#895", "ifs_parking",
+             "AD5X", False, "gcode_macro _CUT_PRUTOK",
+             "_MOVE_TO_CUT_PREPARE_POSITION", "# _MOVE_TO_CUT_PREPARE_POSITION",
+             "ifs.cut_prepare"),
+    Mutation("ifs_cut_state_missing", "zmod#895", "ifs_parking",
+             "AD5X", False, "gcode_macro _CUT_PRUTOK",
+             "SAVE_GCODE_STATE NAME=cut_filament_after_y_move",
+             "# SAVE_GCODE_STATE NAME=cut_filament_after_y_move", "ifs.cut_state"),
     Mutation("clear_missing_fix", "base#50 / Jinja dict.clear", "clear_default",
              "AD5M-switch", False, "gcode_macro _FIX_CLEAR",
              "printer.save_variables.variables.get('clear', \"LINE_PURGE\")",
@@ -179,6 +205,20 @@ UPDATE_DELAYED_GCODE ID=turn_off_extruder_t{T} DURATION={timeout_seconds}
 )
 
 
+# Эксперимент только на копии конфигурации стенда, не в рабочем макросе.
+EARLY_PARKING = Mutation("ifs_early_trial", "zmod#895", "ifs_early_parking",
+                         "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
+                         "SAVE_GCODE_STATE NAME=change_filament_after_z_move",
+                         """SAVE_GCODE_STATE NAME=change_filament_after_z_move
+{% if printer.print_stats.state == 'printing' and purge == 0
+      and "xyz" == printer.toolhead.homed_axes
+      and printer.gcode_move.gcode_position.z + 5 <= 220 %}
+_MOVE_TO_CUT_PREPARE_POSITION
+M400
+RESTORE_GCODE_STATE MOVE=0 NAME=change_filament_after_z_move
+{% endif %}""", "ifs.early_order")
+
+
 def mutate_config(cfg, mutation):
     # ConfigParser уже убрал начальные отступы. Проверяем число совпадений
     # и не допускаем незаметно неприменившуюся мутацию.
@@ -216,7 +256,7 @@ class HistoricalTest(MatrixCase):
                 if line.strip() and not line.lstrip().startswith(("#", ";"))]
 
     def run_contract(self, check, mutation=None):
-        if mutation is None:
+        if mutation is None and check != "ifs_early_parking":
             m = self.macros()
         else:
             original = self.context.config
@@ -224,7 +264,10 @@ class HistoricalTest(MatrixCase):
             def config(*args):
                 tree, cfg, directory = original(*args)
                 cfg = deepcopy(cfg)
-                mutate_config(cfg, mutation)
+                if check == "ifs_early_parking":
+                    mutate_config(cfg, EARLY_PARKING)
+                if mutation is not None:
+                    mutate_config(cfg, mutation)
                 return tree, cfg, directory
 
             with patch.object(self.context, "config", config):
@@ -238,12 +281,120 @@ class HistoricalTest(MatrixCase):
                   "md5_cancel", "filament_sensor", "clear_default"]
         if self.profile.repo in ("z_ff5m", "z_ad5x"):
             checks.append("pause_timer")
+        if self.profile.repo == "z_ad5x" and not self.screen:
+            checks.extend(("ifs_parking", "ifs_early_parking"))
         if self.profile.repo == "z_c5pro":
             checks.append("material")
             checks.extend(["sensor_index"] if self.screen else
                           ["heater_timer", "filament_reset"])
         for check in checks:
             self.run_contract(check)
+
+    def check_ifs_early_parking(self, m):
+        self.check_ifs_parking(m)
+        p = m.printer
+        client = p["gcode_macro _CLIENT_VARIABLE"]
+        external = ("M400", "G90", "G1", "SAVE_GCODE_STATE",
+                    "RESTORE_GCODE_STATE", "RESPOND")
+        boundaries = ("_SAVE_MOTION_LIMITS", "_MODIFY_END_CHANGE_FILAMENT_DATA",
+                      "_CHANGE_FILAMENT")
+        for mode in (0, 1, 2):
+            m.variables["use_trash_on_print"] = mode
+            p["print_stats"]["state"] = "printing"
+            p["toolhead"]["homed_axes"] = "xyz"
+            p["gcode_move"]["gcode_position"].update(x=100., y=100., z=5.)
+            trace = m.host.execute("_A_CHANGE_FILAMENT CHANNEL=1",
+                                   external=external, boundaries=boundaries)
+            names = [name for _, name, _ in trace]
+            self.require("_MOVE_TO_CUT_PREPARE_POSITION" in names,
+                         "ifs.early_order", "Нет раннего подхода к резаку")
+            park = names.index("_MOVE_TO_CUT_PREPARE_POSITION")
+            commands = [line for _, _, line in trace]
+            save = commands.index("SAVE_GCODE_STATE NAME=change_filament_after_z_move")
+            self.require(save < park < names.index("_CHANGE_FILAMENT"),
+                         "ifs.early_order", "Парковка не между сохранением Z и сменой")
+            self.assertIn(f"G1 Y{client['min_y']} F30000", commands[park:])
+            self.assertIn("G1 X20 F30000", commands[park:])
+            # Не изменяем решение о восстановлении координат.
+            restore = m.host.objects["gcode_macro _RESTORE_POSITION_AFTER_FILAMENT_CHANGE"].variables
+            self.assertEqual((restore["restore_x"], restore["restore_y"], restore["restore_z"]),
+                             (100., 100., 5.))
+            for z, axes, state, restore_position in (
+                    (216., "xyz", "printing", 1), (5., "xy", "printing", 1),
+                    (5., "xyz", "paused", 1), (5., "xyz", "standby", 1),
+                    (5., "xyz", "printing", 0)):
+                p["gcode_move"]["gcode_position"]["z"] = z
+                p["toolhead"]["homed_axes"] = axes
+                p["print_stats"]["state"] = state
+                commands = m.render("_A_CHANGE_FILAMENT", CHANNEL=1,
+                                    RESTORE_POSITION=restore_position)
+                self.require("_MOVE_TO_CUT_PREPARE_POSITION" not in commands,
+                             "ifs.early_clearance",
+                             f"Лишняя парковка: {z}, {axes}, {state}, {restore_position}")
+
+    def check_ifs_parking(self, m):
+        p = m.printer
+        p["toolhead"].update(homed_axes="xyz", extruder="extruder")
+        p["extruder"] = {"target": 210., "temperature": 210.}
+        p["fan_generic fanM106"] = {"speed": 0.5}
+        p["gcode_move"]["gcode_position"].update(x=100., y=100., z=5.)
+        p["print_stats"].update(state="printing", info={"current_layer": 2})
+        for mode in (0, 1, 2):
+            m.variables["use_trash_on_print"] = mode
+            for z, axes in ((5., "xyz"), (215., "xyz"), (216., "xyz"), (5., "xy")):
+                p["toolhead"]["homed_axes"] = axes
+                p["gcode_move"]["gcode_position"]["z"] = z
+                commands = m.render("_A_CHANGE_FILAMENT", CHANNEL=1)
+                moves = [c for c in commands if c.startswith("G1 Z")]
+                allowed = "z" in axes and z <= 215.
+                self.require(bool(moves) == allowed,
+                             "ifs.z_lift" if allowed else "ifs.z_limit",
+                             f"Неверный подъём Z: {z}, {axes}, {mode}")
+                if allowed:
+                    self.require(moves == [f"G1 Z{z + 5} F3000"], "ifs.z_lift",
+                                 f"Неверная высота: {moves}")
+                change = "_CHANGE_FILAMENT CHANNEL=1 RESTORE=1"
+                self.assertIn(change, commands)
+                save = commands.index("SAVE_GCODE_STATE NAME=change_filament")
+                after = commands.index("SAVE_GCODE_STATE NAME=change_filament_after_z_move")
+                self.assertLess(save, after)
+                self.assertLess(after, commands.index(change))
+                if allowed:
+                    self.assertLess(save, commands.index(moves[0]))
+                    self.assertLess(commands.index(moves[0]), after)
+                self.assertTrue(any("VARIABLE=restore_x VALUE=100.0" in c for c in commands))
+                self.assertTrue(any("VARIABLE=restore_z VALUE=" + str(z) in c for c in commands))
+                expected = 0 if mode == 2 else 1
+                self.assertTrue(any(c.startswith("_MODIFY_END_CHANGE_FILAMENT_DATA ")
+                                    and c.endswith(f"RESTORE_POSITION={expected}") for c in commands))
+            commands = m.render("_A_CHANGE_FILAMENT", CHANNEL=1, RESTORE_POSITION=0)
+            self.assertFalse(any(c.startswith(("G1 ", "SAVE_GCODE_STATE ")) for c in commands))
+            cut = m.render("_CUT_PRUTOK", FILAMENT_UNLOAD_BEFORE_CUTTING=20)
+            self.require("_MOVE_TO_CUT_PREPARE_POSITION" in cut, "ifs.cut_prepare",
+                         "Резка без подхода к резаку")
+            prepare = cut.index("_MOVE_TO_CUT_PREPARE_POSITION")
+            self.assertLess(cut.index("G1 E-20.0 F600.0"), prepare)
+            self.assertTrue(any(c.startswith("G1 Y") for c in cut[prepare + 1:]))
+            if mode == 0:
+                before = "SAVE_GCODE_STATE NAME=cut_filament_after_x_move"
+                after = "SAVE_GCODE_STATE NAME=cut_filament_after_y_move"
+                self.require(before in cut and after in cut and
+                             cut.index(before) < prepare < cut.index(after),
+                             "ifs.cut_state", "Потеря промежуточных координат резки")
+            else:
+                self.assertFalse(any("SAVE_GCODE_STATE NAME=cut_filament_" in c for c in cut))
+        # Проверяем готовый макрос подхода из разных частей стола.
+        p["toolhead"]["homed_axes"] = "xyz"
+        client = p["gcode_macro _CLIENT_VARIABLE"]
+        for x in (10., client["max_x"] - 10.):
+            for y in (10., client["max_y"] - 10.):
+                p["gcode_move"]["gcode_position"].update(x=x, y=y, z=10.)
+                parking = m.render("_MOVE_TO_CUT_PREPARE_POSITION")
+                self.assertEqual(parking[-2:], [f"G1 Y{client['min_y']} F30000", "G1 X20 F30000"])
+                self.assertEqual(parking[0], "_MOVE_TO_NEAREST_EDGE MOVE_SPEED=30000")
+                edge = m.render("_MOVE_TO_NEAREST_EDGE")
+                self.assertEqual(edge[0], "G90")
+                self.assertTrue(any(c.startswith(("G1 X", "G1 Y")) for c in edge))
 
     def check_clear_default(self, m):
         p = m.printer

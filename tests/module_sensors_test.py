@@ -1,5 +1,6 @@
 """Датчики AD5X с реальными модулями и виртуальным оборудованием."""
 import importlib
+import json
 import logging
 import sys
 import tempfile
@@ -13,6 +14,15 @@ from printer_boot import PrinterClock, load_persistent_state, seed_variables
 
 
 PYTHON_MUTATIONS = (
+    Mutation("ifs_wait_equal_temp", "zmod#895", "ifs_temperature", "AD5X", False,
+             "zmod_ifs.py", "if temp < int(config['temp']) and bypass_temperature_check == 0:",
+             "if temp <= int(config['temp']) and bypass_temperature_check == 0:", "ifs.temperature_equal"),
+    Mutation("ifs_wait_missing", "zmod#895", "ifs_temperature", "AD5X", False,
+             "zmod_ifs.py", "if temp < int(config['temp']) and bypass_temperature_check == 0:",
+             "if False:", "ifs.temperature_wait"),
+    Mutation("ifs_wait_bypass", "zmod#895", "ifs_temperature", "AD5X", False,
+             "zmod_ifs.py", "if temp < int(config['temp']) and bypass_temperature_check == 0:",
+             "if temp < int(config['temp']):", "ifs.temperature_bypass"),
     Mutation("ifs_status_before_f13", "z_ad5x#12 / dbd1e8c", "ifs", "AD5X", False,
              "zmod_ifs.py", "self.lastResponseRaw = ''", "self.LastResponseRaw = ''",
              "ifs.boot_status"),
@@ -35,7 +45,7 @@ class ModuleSensorsTest(MatrixCase):
     def runTest(self):
         if self.profile.repo != "z_ad5x" or self.screen:
             self.skipTest("Датчики IFS и тензодатчик проверяются на AD5X без родного экрана")
-        for check in ("ifs", "tenz"):
+        for check in ("ifs", "tenz", "ifs_temperature"):
             self.run_contract(check)
 
     def run_contract(self, check, mutation=None):
@@ -165,6 +175,40 @@ class ModuleSensorsTest(MatrixCase):
         host.send_event("idle_timeout:ready", clock.now)
         clock.advance(10.)
         self.assertEqual(calls.count("IFS_MOTION"), 1)
+
+    def check_ifs_temperature(self, m, clock, pause, package, work):
+        host = m.host
+        dispatch = host.dispatch
+        module = importlib.import_module(package + ".zmod_ifs")
+        config_file = work / "Adventurer5M.json"
+        config_file.write_text('{"general": {}, "FFMInfo": {"channel": 1, "ffmType1": "PLA"}}')
+        filament = work / "filament.json"
+        with patch.object(module, "FFCONFIG", str(config_file)), \
+                patch.object(module, "TYPECONFIG", str(filament)):
+            ifs = module.load_config(host.section(m.config, "zmod_ifs"))
+            host.objects["zmod_ifs"] = ifs
+            ifs.ifs = True
+            ifs.get_extruder_sensor = lambda: True
+            calls = []
+            dispatch._handle_ready()
+            for configured, current, bypass, expected, contract in (
+                    (220, 210, 0, True, "ifs.temperature_wait"),
+                    (210, 210, 0, False, "ifs.temperature_equal"),
+                    (210, 220, 0, False, "ifs.temperature_equal"),
+                    (220, 210, 1, False, "ifs.temperature_bypass")):
+                filament.write_text(json.dumps({
+                    "default": module.DEFAULT_FILAMENT_SETTINGS.copy(),
+                    **{name: {"temp": configured if name == "PLA" else value}
+                       for name, value in ifs.temp_defaults.items()}}))
+                calls.clear()
+                with patch.object(dispatch, "run_script_from_command", side_effect=calls.append):
+                    dispatch.run_script(f"IFS_REMOVE_CURRENT_PRUTOK TEMP={current} BYPASS_TEMPERATURE_CHECK={bypass}")
+                wanted = ([f"M104 S{configured}",
+                           f"TEMPERATURE_WAIT SENSOR=extruder MINIMUM={configured-2} MAXIMUM={configured+4}"]
+                          if expected else [])
+                if calls[:-1] != wanted:
+                    raise ContractViolation(contract, f"Неверная последовательность нагрева: {calls}")
+                self.assertEqual(calls[-1], "IFS_REMOVE_PRUTOK PRUTOK=1 FORCE=0 NEED_TRASH=0")
 
     def check_tenz(self, m, clock, pause, package, _work):
         host = m.host
