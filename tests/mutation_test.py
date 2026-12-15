@@ -18,6 +18,7 @@ from historical_test import ContractViolation, HistoricalTest, MUTATIONS as MACR
 from module_sensors_test import ModuleSensorsTest, PYTHON_MUTATIONS
 from motion_state_test import MOTION_MUTATIONS, MotionStateTest
 from ifs_lifecycle_test import IFS_LIFECYCLE_MUTATIONS, IfsLifecycleTest
+from c5_sd_lifecycle_test import C5_SD_MUTATIONS, C5SdLifecycleTest
 
 
 SD_MUTATION = Mutation("sd_ifs_offset", "z_ad5x / cc041fd", "sd_ifs", "AD5X", False,
@@ -54,7 +55,7 @@ C5_FAN_MUTATION = Mutation("c5_fan_queue_no_coalesce", "zmod_klipper_c5 / PWM",
                            "empty_alternating", "C5-Pro", False, "fan.py",
                            "while len(queue) > 1 and queue[1][0] <= next_time:",
                            "while False:", "fans.queue")
-MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS + SD_CONTROL_MUTATIONS
+MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS + SD_CONTROL_MUTATIONS + C5_SD_MUTATIONS
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -106,6 +107,9 @@ def evaluate(context, spec, mutation=None):
     elif spec in IFS_LIFECYCLE_MUTATIONS:
         case = IfsLifecycleTest(context, profile, "en", spec.screen, False, spec.check,
                                 dict(IfsLifecycleTest.SCENARIOS)[spec.check])
+    elif spec in C5_SD_MUTATIONS:
+        case = C5SdLifecycleTest(context, profile, "en", spec.screen, False, spec.check,
+                                dict(C5SdLifecycleTest.SCENARIOS)[spec.check])
     else:
         test = ModuleSensorsTest if spec in PYTHON_MUTATIONS else HistoricalTest
         case = test(context, profile, "en", spec.screen, False)
@@ -116,7 +120,7 @@ def evaluate(context, spec, mutation=None):
     root.addHandler(handler)
     status, detail = "PASS", ""
     try:
-        if spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) or spec in MOTION_MUTATIONS or spec in IFS_LIFECYCLE_MUTATIONS or spec in SD_CONTROL_MUTATIONS:
+        if spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) or spec in MOTION_MUTATIONS or spec in IFS_LIFECYCLE_MUTATIONS or spec in SD_CONTROL_MUTATIONS or spec in C5_SD_MUTATIONS:
             case.runTest(mutation)
         else:
             case.run_contract(spec.check, mutation)
