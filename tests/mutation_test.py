@@ -26,7 +26,11 @@ FAN_MUTATION = Mutation("fan_queue_no_coalesce", "Klipper 14 / GCodeRequestQueue
                         "alternating", "AD5M-switch", False, "output_pin.py",
                         "while pos + 1 < len(rqueue) and rqueue[pos + 1][0] <= next_time:",
                         "while False:", "fans.queue")
-MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION)
+C5_FAN_MUTATION = Mutation("c5_fan_queue_no_coalesce", "zmod_klipper_c5 / PWM",
+                           "empty_alternating", "C5-Pro", False, "fan.py",
+                           "while len(queue) > 1 and queue[1][0] <= next_time:",
+                           "while False:", "fans.queue")
+MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION)
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -71,7 +75,7 @@ def evaluate(context, spec, mutation=None):
     if spec == SD_MUTATION:
         case = ExecutionTest(context, profile, "en", spec.screen, False, spec.check,
                              dict(ExecutionTest.SCENARIOS)[spec.check])
-    elif spec == FAN_MUTATION:
+    elif spec in (FAN_MUTATION, C5_FAN_MUTATION):
         case = ExcludedFansTest(context, profile, "en", spec.screen, True, spec.check)
     else:
         test = ModuleSensorsTest if spec in PYTHON_MUTATIONS else HistoricalTest
@@ -83,7 +87,7 @@ def evaluate(context, spec, mutation=None):
     root.addHandler(handler)
     status, detail = "PASS", ""
     try:
-        if spec in (SD_MUTATION, FAN_MUTATION):
+        if spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION):
             case.runTest(mutation)
         else:
             case.run_contract(spec.check, mutation)

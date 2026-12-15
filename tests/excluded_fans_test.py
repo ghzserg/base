@@ -18,6 +18,12 @@ class ExcludedFansTest(MatrixCase):
         "same_speed", "alternating", "stop", "periodic_alternating",
         "periodic_stop", "empty_alternating", "empty_stop"))
 
+    @property
+    def expected_contract(self):
+        if not self.new and self.scenario != "same_speed":
+            return "fans.queue"
+        return None
+
     def runTest(self, mutation=None):
         _, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
         m = self.macros()
@@ -30,11 +36,11 @@ class ExcludedFansTest(MatrixCase):
         tree = ast.parse(source.read_text(), filename=str(source))
         toolhead_class = next(node for node in tree.body
                               if isinstance(node, ast.ClassDef) and node.name == "ToolHead")
-        method = next(node for node in toolhead_class.body
-                      if isinstance(node, ast.FunctionDef)
-                      and node.name == "register_lookahead_callback")
+        methods = [node for node in toolhead_class.body
+                   if isinstance(node, ast.FunctionDef)
+                   and node.name in ("register_lookahead_callback", "register_flush_callback")]
         namespace = {}
-        exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), namespace)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), namespace)
 
         position = [20., 20., 5., 0.]
         moves = []
@@ -46,6 +52,8 @@ class ExcludedFansTest(MatrixCase):
                               estimated_print_time=lambda eventtime: eventtime,
                               min_schedule_time=lambda: .100)
         flush_callbacks = []
+        fan_flush_callbacks = []
+        requested_flush = []
         host.objects["motion_queuing"] = SimpleNamespace(
             register_flush_callback=flush_callbacks.append,
             note_mcu_movequeue_activity=lambda *args, **kwargs: None,
@@ -74,6 +82,10 @@ class ExcludedFansTest(MatrixCase):
         toolhead.move_queue = toolhead.lookahead
         toolhead.register_lookahead_callback = (
             namespace["register_lookahead_callback"].__get__(toolhead))
+        if "register_flush_callback" in namespace:
+            toolhead.flush_callbacks = fan_flush_callbacks
+            toolhead.register_flush_callback = namespace["register_flush_callback"].__get__(toolhead)
+            toolhead.note_mcu_movequeue_activity = requested_flush.append
 
         def set_transform(transform, force=False):
             previous = gcode_move.transform
@@ -152,6 +164,10 @@ class ExcludedFansTest(MatrixCase):
                 horizon = when + 1. if final else clock.now + .4
                 for callback in flush_callbacks:
                     callback(horizon, horizon)
+                if requested_flush:
+                    requested_flush.clear()
+                    for callback in fan_flush_callbacks:
+                        callback(horizon)
                 return when
 
             def set_fans(speed, other_speed):
@@ -213,16 +229,18 @@ class ExcludedFansTest(MatrixCase):
                 fan = fans[name].fan
                 events = pwm[m.config.get("fan_generic " + name, "pin")][counts[name]:]
                 delay = max((time - when for time, _ in events), default=0.)
-                pending = len(fan.gcrq.rqueue) if hasattr(fan, "gcrq") else 0
+                pending = len(fan.gcrq.rqueue) if hasattr(fan, "gcrq") else len(
+                    getattr(fan, "command_queue", ()))
                 print(f"{name}: callbacks={queued}, PWM={len(events)}, pending={pending}, "
                       f"delay={delay:.3f}s, input={elapsed:.3f}s, limit={limit}", flush=True)
-                if pending or len(events) > limit or delay > 1.:
-                    violations.append(f"{name}: PWM={len(events)}, pending={pending}, "
-                                      f"delay={delay:.3f}s")
-                else:
+                # XFAIL не скрывает неверную итоговую скорость или отсутствие PWM.
+                if not pending or not self.new:
                     self.assertAlmostEqual(fan.get_status(clock.now)["speed"],
                                            value * fan.max_power)
                     pin_events = pwm[m.config.get("fan_generic " + name, "pin")]
                     self.assertAlmostEqual(pin_events[-1][1], value * fan.max_power)
+                if pending or len(events) > limit or delay > 1.:
+                    violations.append(f"{name}: PWM={len(events)}, pending={pending}, "
+                                      f"delay={delay:.3f}s")
             if violations:
                 raise ContractViolation("fans.queue", "; ".join(violations))

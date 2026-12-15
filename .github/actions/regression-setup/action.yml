@@ -116,7 +116,8 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5
-        ref: main
+        # Временно: проверка кандидата PR #31 до слияния в main.
+        ref: b72a68dfe9c4792608be283110aa2187b4e81741
         path: .test-deps/zmod_klipper_c5
         persist-credentials: false
         sparse-checkout-cone-mode: false
