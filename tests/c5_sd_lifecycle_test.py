@@ -38,15 +38,6 @@ class C5SdLifecycleTest(MatrixCase):
     SCENARIOS = (("success", {}), ("grab_failure", {}),
                  ("cancel_after_failure", {}), ("grab_failure_object", {}))
 
-    @property
-    def expected_contract(self):
-        # VirtualSD завершает объект до смены, а при паузе выходит из
-        # work_handler до его восстановления. При RESUME канал уже выбран,
-        # и повторная T не восстанавливает объект. Проверяем отдельно.
-        if self.scenario == "grab_failure_object":
-            return "c5.object_after_failure"
-        return None
-
     def runTest(self, mutation=None):
         if self.profile.repo != "z_c5pro" or self.screen:
             self.skipTest("Доки управляются Z-Mod на C5/C5 Pro без родного экрана")
@@ -270,7 +261,7 @@ class C5SdLifecycleTest(MatrixCase):
         self.assertEqual(color.get_status(clock.now)["active_tool_id"], 0)
         self.assertEqual(model.events, [("grab", 0)])
         failed_grab = self.scenario != "success"
-        has_object = self.scenario in ("success", "grab_failure_object")
+        has_object = self.scenario in ("success", "grab_failure_object", "cancel_after_failure")
         if failed_grab:
             model.fail_grab = color.retry
         header = "SET_PRINT_STATS_INFO TOTAL_LAYER=10 CURRENT_LAYER=3\nSD_TEST_MARK ID=1\n"
@@ -310,6 +301,9 @@ class C5SdLifecycleTest(MatrixCase):
             self.assertEqual(marks[2][1][:3], (130., 130., 12.))
             self.assertEqual(sd.file_position, len((header + change + after_change + pause_line).encode("utf-8")))
             self.assertFalse(sd.change_filament)
+        if has_object and failed_grab:
+            self.assertIsNone(exclude.get_status(clock.now)["current_object"])
+            self.assertEqual(sd.toolchange_object, "PART")
         self.assertEqual(stats.state, "paused")
         self.assertTrue(pause.is_paused)
         self.assertFalse(sd.is_active())
@@ -339,11 +333,14 @@ class C5SdLifecycleTest(MatrixCase):
             # Подготовка следующей печати (START_PRINT отдельно).
             host.execute("_T_IN T=0")
             next_file = work / "next.gcode"
-            next_file.write_text("SD_TEST_MARK ID=6\n", encoding="utf-8")
+            # Повторный T0 с уже выбранным каналом не должен оживить PART.
+            next_file.write_text("T0\nSD_TEST_MARK ID=6\n", encoding="utf-8")
             host.execute("M23 next.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\nM24")
             clock.advance(clock.now)
             self.assertEqual([mark[0] for mark in marks], [1, 6])
             self.assertEqual(marks[-1][2], 0)
+            self.assertIsNone(marks[-1][4])
+            self.assertIsNone(sd.toolchange_object)
             self.assertEqual(stats.state, "complete")
             self.assertEqual(sd.file_position, next_file.stat().st_size)
             self.assertFalse(sd.change_filament)
@@ -365,6 +362,7 @@ class C5SdLifecycleTest(MatrixCase):
         self.assertEqual(model.home.count("RELEASED"), 1)
         self.assertEqual(model.grab.count("PRESSED"), 1)
         self.assertEqual(sd.load_channel, 2)
+        self.assertIsNone(sd.toolchange_object)
         self.assertFalse(sd.change_filament)
         self.assertFalse(pause.is_paused)
         self.assertEqual(stats.state, "complete")
