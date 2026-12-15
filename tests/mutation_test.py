@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from execution_test import ExecutionTest
+from excluded_fans_test import ExcludedFansTest
 from harness import MatrixContext, PROFILES
 from historical_test import ContractViolation, HistoricalTest, MUTATIONS as MACRO_MUTATIONS, Mutation, mutate_config
 from module_sensors_test import ModuleSensorsTest, PYTHON_MUTATIONS
@@ -21,7 +22,11 @@ SD_MUTATION = Mutation("sd_ifs_offset", "z_ad5x / cc041fd", "sd_ifs", "AD5X", Fa
                        "virtual_sdcard.py",
                        "self.file_position = self.next_file_position\n                    continue",
                        "continue", "sd.ifs_offset")
-MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION,)
+FAN_MUTATION = Mutation("fan_queue_no_coalesce", "Klipper 14 / GCodeRequestQueue",
+                        "alternating", "AD5M-switch", False, "output_pin.py",
+                        "while pos + 1 < len(rqueue) and rqueue[pos + 1][0] <= next_time:",
+                        "while False:", "fans.queue")
+MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION)
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -66,6 +71,8 @@ def evaluate(context, spec, mutation=None):
     if spec == SD_MUTATION:
         case = ExecutionTest(context, profile, "en", spec.screen, False, spec.check,
                              dict(ExecutionTest.SCENARIOS)[spec.check])
+    elif spec == FAN_MUTATION:
+        case = ExcludedFansTest(context, profile, "en", spec.screen, True, spec.check)
     else:
         test = ModuleSensorsTest if spec in PYTHON_MUTATIONS else HistoricalTest
         case = test(context, profile, "en", spec.screen, False)
@@ -76,7 +83,7 @@ def evaluate(context, spec, mutation=None):
     root.addHandler(handler)
     status, detail = "PASS", ""
     try:
-        if spec == SD_MUTATION:
+        if spec in (SD_MUTATION, FAN_MUTATION):
             case.runTest(mutation)
         else:
             case.run_contract(spec.check, mutation)

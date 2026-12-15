@@ -1,18 +1,24 @@
 """Исключение объектов и очередь PWM на всех профилях."""
 import ast
 import importlib
+import math
 import sys
+import tempfile
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from harness import MatrixCase, load_module
+from historical_test import ContractViolation, mutate_source
 from printer_boot import PrinterClock
 
 
 class ExcludedFansTest(MatrixCase):
-    SCENARIOS = (("same_speed", {}), ("alternating", {}), ("stop", {}))
+    SCENARIOS = tuple((name, {}) for name in (
+        "same_speed", "alternating", "stop", "periodic_alternating",
+        "periodic_stop", "empty_alternating", "empty_stop"))
 
-    def runTest(self):
+    def runTest(self, mutation=None):
         _, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
         m = self.macros()
         host = m.host
@@ -33,6 +39,8 @@ class ExcludedFansTest(MatrixCase):
         position = [20., 20., 5., 0.]
         moves = []
         last_move = None
+        print_time = 0.
+        buffer_start = .5 if self.new else .25
         pwm = {}
         mcu = SimpleNamespace(is_fileoutput=lambda: False,
                               estimated_print_time=lambda eventtime: eventtime,
@@ -49,9 +57,15 @@ class ExcludedFansTest(MatrixCase):
             last_move = SimpleNamespace(timing_callbacks=[])
             moves.append(last_move)
 
+        def get_last_move_time():
+            nonlocal print_time
+            # При пустом lookahead Klipper не откатывает print_time назад.
+            print_time = max(print_time, clock.now + buffer_start)
+            return print_time
+
         toolhead = SimpleNamespace(
             lookahead=SimpleNamespace(get_last=lambda: last_move),
-            get_last_move_time=lambda: clock.now + .25,
+            get_last_move_time=get_last_move_time,
             get_extruder=lambda: SimpleNamespace(get_name=lambda: "extruder"),
             get_position=lambda: list(position), move=physical_move,
             get_status=lambda _: m.printer["toolhead"],
@@ -92,8 +106,13 @@ class ExcludedFansTest(MatrixCase):
         display = ModuleType(package.__name__ + ".display")
         display.display = SimpleNamespace()
         host.objects["template_evaluator"] = SimpleNamespace()
-        with patch.dict(sys.modules, {package.__name__: package,
-                                      display.__name__: display}):
+        with (tempfile.TemporaryDirectory(dir=self.context.work) as path,
+              patch.dict(sys.modules, {package.__name__: package,
+                                       display.__name__: display})):
+            if mutation:
+                source = directory / "extras" / mutation.section
+                (Path(path) / source.name).write_text(mutate_source(source.read_text(), mutation))
+                package.__path__.insert(0, path)
             generic = importlib.import_module(package.__name__ + ".fan_generic")
             secondary = 3 if self.profile.repo == "z_c5pro" else 2
             # Проверяем реальную маршрутизацию M106 в конфигурации модели.
@@ -120,7 +139,7 @@ class ExcludedFansTest(MatrixCase):
             dispatch._handle_ready()
             run = dispatch.run_script_from_command
 
-            def drain():
+            def drain(final=True):
                 nonlocal last_move
                 when = toolhead.get_last_move_time()
                 for move in moves:
@@ -130,8 +149,9 @@ class ExcludedFansTest(MatrixCase):
                 last_move = None
                 # Реальная очередь Klipper 14 получает уведомление о flush
                 # и сама объединяет запросы, включая повтор после kick-start.
+                horizon = when + 1. if final else clock.now + .4
                 for callback in flush_callbacks:
-                    callback(when + 1., when + 1.)
+                    callback(horizon, horizon)
                 return when
 
             def set_fans(speed, other_speed):
@@ -149,6 +169,13 @@ class ExcludedFansTest(MatrixCase):
             self.assertEqual(exclude.initial_extrusion_moves, 0)
             run("EXCLUDE_OBJECT_END NAME=KEEP\nEXCLUDE_OBJECT_START NAME=SKIP")
             before = len(moves)
+            periodic = self.scenario.startswith(("periodic_", "empty_"))
+            start = clock.now
+            next_flush = start + .1
+            peak_callbacks = 0
+            if self.scenario.startswith("empty_"):
+                drain(final=False)
+                self.assertIsNone(last_move)
             counts = {name: len(pwm[m.config.get("fan_generic " + name, "pin")])
                       for name in names}
             for i in range(2000):
@@ -156,9 +183,14 @@ class ExcludedFansTest(MatrixCase):
                 set_fans(speed, 255 - speed)
                 gcode_move.transform.move([30. + i % 2, 20., 5., 6. + i], 40.)
                 clock.pause(clock.now + .001)
+                if periodic and clock.now >= next_flush:
+                    peak_callbacks = max(peak_callbacks, sum(len(move.timing_callbacks) for move in moves))
+                    drain(final=False)
+                    next_flush = clock.now + .2
             self.assertEqual(len(moves), before, "Движения исключённого объекта выполнены")
-            queued = sum(len(move.timing_callbacks) for move in moves)
-            if self.scenario == "stop":
+            queued = max(peak_callbacks, sum(len(move.timing_callbacks) for move in moves))
+            elapsed = clock.now - start
+            if self.scenario.endswith("stop"):
                 # Реальный макрос выключения вентиляторов и событие сброса SD.
                 # Полная цепочка CANCEL_PRINT проверяется группой execution.
                 if "chamber_fan" in fans:
@@ -172,14 +204,25 @@ class ExcludedFansTest(MatrixCase):
                 gcode_move.transform.move([40., 20., 5., 2006.], 40.)
                 expected = (speed / 255., (255 - speed) / 255.)
             when = drain()
+            # В периодическом режиме PWM может реально меняться во время
+            # чтения файла; ограничиваем очередь темпом устройства, а не шестью
+            # обновлениями на весь интервал. Два PWM допускают kick-start.
+            limit = 6 + 2 * math.ceil((elapsed + buffer_start) / .1) if periodic else 6
+            violations = []
             for name, value in zip(names, expected):
                 fan = fans[name].fan
                 events = pwm[m.config.get("fan_generic " + name, "pin")][counts[name]:]
                 delay = max((time - when for time, _ in events), default=0.)
-                print(f"{name}: callbacks={queued}, PWM={len(events)}, delay={delay:.3f}s",
-                      flush=True)
-                with self.subTest(fan=name):
+                pending = len(fan.gcrq.rqueue) if hasattr(fan, "gcrq") else 0
+                print(f"{name}: callbacks={queued}, PWM={len(events)}, pending={pending}, "
+                      f"delay={delay:.3f}s, input={elapsed:.3f}s, limit={limit}", flush=True)
+                if pending or len(events) > limit or delay > 1.:
+                    violations.append(f"{name}: PWM={len(events)}, pending={pending}, "
+                                      f"delay={delay:.3f}s")
+                else:
                     self.assertAlmostEqual(fan.get_status(clock.now)["speed"],
                                            value * fan.max_power)
-                    self.assertLessEqual(len(events), 6, "Накопление PWM исключённого объекта")
-                    self.assertLessEqual(delay, 1., "Отложенное управление вентилятором")
+                    pin_events = pwm[m.config.get("fan_generic " + name, "pin")]
+                    self.assertAlmostEqual(pin_events[-1][1], value * fan.max_power)
+            if violations:
+                raise ContractViolation("fans.queue", "; ".join(violations))

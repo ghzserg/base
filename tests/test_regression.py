@@ -194,9 +194,15 @@ def main():
                 print(f"{name}: изменился отпечаток представителя — проверка остальных сочетаний",
                       flush=True)
                 results.append(run_cases(remaining, observe))
-            errors = sum(len(item.errors) for item in results)
-            failures = sum(len(item.failures) for item in results)
-            skipped = sum(len(item.skipped) for item in results)
+            # subTest хранит отдельные записи для одного родительского случая.
+            error_cases = {id(getattr(test, "test_case", test))
+                           for item in results for test, _ in item.errors}
+            failed_cases = {id(getattr(test, "test_case", test))
+                            for item in results for test, _ in item.failures} - error_cases
+            skipped_cases = {id(getattr(test, "test_case", test))
+                             for item in results for test, _ in item.skipped}
+            skipped_cases -= error_cases | failed_cases
+            errors, failures, skipped = map(len, (error_cases, failed_cases, skipped_cases))
             passed = sum(item.testsRun for item in results) - errors - failures - skipped
             successful = all(item.wasSuccessful() for item in results)
             status = "PASS" if successful and passed else ("SKIP" if successful else "FAIL")
