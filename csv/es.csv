@@ -11,6 +11,11 @@ All START_PRINT parameters for bed leveling are ignored;Todos los parámetros ST
 Auto close dialogs on native screen after 20 sec (fast);Cerrar automáticamente los diálogos en la pantalla nativa después de 20 segundos (rápido)
 Auto close dialogs on native screen after 20 sec (slow);Cerrar automáticamente los diálogos en la pantalla nativa después de 20 segundos (lento)
 Auto disable motors after print/cancel in 25 sec;Desactivar automáticamente los motores después de imprimir/cancelar en 25 segundos
+No fan for bed cooldown;Dejar enfriar la cama sin ventilador
+Cool bed to 40 °C with part cooling fan;Enfriar la cama a 40 °C con el ventilador de capa
+Cool bed to 40 °C with auxiliary fan;Enfriar la cama a 40 °C con el ventilador auxiliar
+No extra fan for nozzle cooldown;Dejar enfriar la boquilla sin ventilación adicional
+Cool nozzle to 50 °C with part cooling fan;Enfriar la boquilla a 50 °C con el ventilador de capa
 Automatic printer shutdown in {pro_poweroff_timeout} min;Apagado automático de la impresora en {pro_poweroff_timeout} min
 Automatic reboot in 1.5 minutes;Reinicio automático en 1,5 minutos
 Auto reboot printer after 1.5 minutes;Reinicio automático de la impresora después de 1,5 minutos

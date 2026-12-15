@@ -11,6 +11,11 @@ All START_PRINT parameters for bed leveling are ignored;所有START_PRINT的调�
 Auto close dialogs on native screen after 20 sec (fast);20秒后自动关闭原生屏幕对话框（快速）
 Auto close dialogs on native screen after 20 sec (slow);20秒后自动关闭原生屏幕对话框（慢速）
 Auto disable motors after print/cancel in 25 sec;打印/取消后25秒自动禁用电机
+No fan for bed cooldown;冷却热床时不开启风扇
+Cool bed to 40 °C with part cooling fan;用模型冷却风扇将热床冷却至 40 °C
+Cool bed to 40 °C with auxiliary fan;用辅助风扇将热床冷却至 40 °C
+No extra fan for nozzle cooldown;冷却喷嘴时不开启额外风扇
+Cool nozzle to 50 °C with part cooling fan;用模型冷却风扇将喷嘴冷却至 50 °C
 Automatic printer shutdown in {pro_poweroff_timeout} min;{pro_poweroff_timeout}分钟后自动关机
 Automatic reboot in 1.5 minutes;1.5分钟后自动重启
 Auto reboot printer after 1.5 minutes;打印完成1.5分钟后自动重启打印机

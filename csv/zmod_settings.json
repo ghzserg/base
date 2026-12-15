@@ -352,6 +352,29 @@
                 "1": "===Auto disable motors after print/cancel in 25 sec==="
             }
         },
+        "cool_bed": {
+            "type": "int",
+            "default": 0,
+            "category": "Print End",
+            "show_in_global": true,
+            "require_c5pro": -1,
+            "get_zmod_data_text": {
+                "0": "===No fan for bed cooldown===",
+                "1": "===Cool bed to 40 °C with part cooling fan===",
+                "2": "===Cool bed to 40 °C with auxiliary fan==="
+            }
+        },
+        "cool_nozzle": {
+            "type": "int",
+            "default": 0,
+            "category": "Print End",
+            "show_in_global": true,
+            "require_c5pro": -1,
+            "get_zmod_data_text": {
+                "0": "===No extra fan for nozzle cooldown===",
+                "1": "===Cool nozzle to 50 °C with part cooling fan==="
+            }
+        },
         "auto_reboot": {
             "type": "int",
             "default": 0,

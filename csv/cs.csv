@@ -11,6 +11,11 @@ All START_PRINT parameters for bed leveling are ignored;Všechny parametry START
 Auto close dialogs on native screen after 20 sec (fast);Automaticky zavírat dialogy na nativním displeji po 20 sekundách (rychle)
 Auto close dialogs on native screen after 20 sec (slow);Automaticky zavírat dialogy na nativním displeji po 20 sekundách (pomalu)
 Auto disable motors after print/cancel in 25 sec;Automaticky vypnout motory po tisku/stornu za 25 sekund
+No fan for bed cooldown;Nechat podložku vychladnout bez ventilátoru
+Cool bed to 40 °C with part cooling fan;Chladit podložku na 40 °C ventilátorem výtisku
+Cool bed to 40 °C with auxiliary fan;Chladit podložku na 40 °C pomocným ventilátorem
+No extra fan for nozzle cooldown;Nechat trysku vychladnout bez dalšího ventilátoru
+Cool nozzle to 50 °C with part cooling fan;Chladit trysku na 50 °C ventilátorem výtisku
 Automatic printer shutdown in {pro_poweroff_timeout} min;Automatické vypnutí tiskárny za {pro_poweroff_timeout} min
 Automatic reboot in 1.5 minutes;Automatický restart za 1,5 minuty
 Auto reboot printer after 1.5 minutes;Automaticky restartovat tiskárnu po 1,5 minutě

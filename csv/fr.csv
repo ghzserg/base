@@ -11,6 +11,11 @@ All START_PRINT parameters for bed leveling are ignored;Tous les paramètres STA
 Auto close dialogs on native screen after 20 sec (fast);Fermeture auto des dialogues en 20s (rapide)
 Auto close dialogs on native screen after 20 sec (slow);Fermeture auto des dialogues en 20s (lente)
 Auto disable motors after print/cancel in 25 sec;Désactivation auto des moteurs après impression/annulation (25s)
+No fan for bed cooldown;Laisser refroidir le plateau sans ventilation
+Cool bed to 40 °C with part cooling fan;Refroidir le plateau à 40 °C avec le ventilateur de pièce
+Cool bed to 40 °C with auxiliary fan;Refroidir le plateau à 40 °C avec le ventilateur auxiliaire
+No extra fan for nozzle cooldown;Laisser refroidir la buse sans ventilation supplémentaire
+Cool nozzle to 50 °C with part cooling fan;Refroidir la buse à 50 °C avec le ventilateur de pièce
 Automatic printer shutdown in {pro_poweroff_timeout} min;Extinction auto de l'imprimante dans {pro_poweroff_timeout} min
 Automatic reboot in 1.5 minutes;Redémarrage automatique dans 1,5 minute
 Auto reboot printer after 1.5 minutes;Redémarrage auto après 1,5 minute

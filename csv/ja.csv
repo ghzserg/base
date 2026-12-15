@@ -11,6 +11,11 @@ All START_PRINT parameters for bed leveling are ignored;ベッドレベリング
 Auto close dialogs on native screen after 20 sec (fast);ネイティブ画面のダイアログを20秒で自動閉じ（高速）
 Auto close dialogs on native screen after 20 sec (slow);ネイティブ画面のダイアログを20秒で自動閉じ（低速）
 Auto disable motors after print/cancel in 25 sec;印刷/キャンセル後25秒でモーターを自動停止
+No fan for bed cooldown;ベッド冷却にファンを使わない
+Cool bed to 40 °C with part cooling fan;造形物冷却ファンでベッドを40 °Cまで冷却
+Cool bed to 40 °C with auxiliary fan;補助ファンでベッドを40 °Cまで冷却
+No extra fan for nozzle cooldown;ノズル冷却に追加のファンを使わない
+Cool nozzle to 50 °C with part cooling fan;造形物冷却ファンでノズルを50 °Cまで冷却
 Automatic printer shutdown in {pro_poweroff_timeout} min;{pro_poweroff_timeout}分後にプリンタを自動シャットダウン
 Automatic reboot in 1.5 minutes;1.5分後に自動再起動
 Auto reboot printer after 1.5 minutes;印刷後1.5分でプリンタを自動再起動

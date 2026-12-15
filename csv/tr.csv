@@ -11,6 +11,11 @@ All START_PRINT parameters for bed leveling are ignored;Yatak hizalama için tü
 Auto close dialogs on native screen after 20 sec (fast);Yerel ekrandaki iletişim kutularını 20 saniye sonra otomatik kapat (hızlı)
 Auto close dialogs on native screen after 20 sec (slow);Yerel ekrandaki iletişim kutularını 20 saniye sonra otomatik kapat (yavaş)
 Auto disable motors after print/cancel in 25 sec;Yazdırma/iptalden sonra motorları 25 saniyede otomatik devre dışı bırak
+No fan for bed cooldown;Tablayı fansız soğumaya bırak
+Cool bed to 40 °C with part cooling fan;Tablayı parça soğutma fanıyla 40 °C’ye kadar soğut
+Cool bed to 40 °C with auxiliary fan;Tablayı yardımcı fanla 40 °C’ye kadar soğut
+No extra fan for nozzle cooldown;Nozulu ek fan kullanmadan soğumaya bırak
+Cool nozzle to 50 °C with part cooling fan;Nozulu parça soğutma fanıyla 50 °C’ye kadar soğut
 Automatic printer shutdown in {pro_poweroff_timeout} min;Yazıcının otomatik kapanması {pro_poweroff_timeout} dakika içinde
 Automatic reboot in 1.5 minutes;1,5 dakika içinde otomatik yeniden başlatma
 Auto reboot printer after 1.5 minutes;Yazdırmadan sonra yazıcıyı 1,5 dakika içinde otomatik yeniden başlat
