@@ -107,6 +107,12 @@ class C5SdLifecycleTest(MatrixCase):
         sd = load_virtual_sd(source, tree, self.context.work).load_config(
             host.section(cfg, "virtual_sdcard"))
         host.objects["virtual_sdcard"] = sd
+        # VirtualSD временно завершает активный объект перед сменой головы.
+        # Используем реальный модуль установленного Klipper, включая reset_file.
+        exclude = load_module(directory, "extras/exclude_object.py").load_config(
+            host.section(cfg, "exclude_object"))
+        host.objects["exclude_object"] = exclude
+        host.objects["tuning_tower"] = SimpleNamespace(is_active=lambda: False)
         pause = load_module(directory, "extras/pause_resume.py").load_config(
             host.section(cfg, "pause_resume"))
         host.objects["pause_resume"] = pause
@@ -175,7 +181,8 @@ class C5SdLifecycleTest(MatrixCase):
             elif name == "SD_TEST_MARK":
                 self.assertTrue(sd.cmd_from_sd)
                 marks.append((gcmd.get_int("ID"), tuple(move.get_status()["gcode_position"]),
-                              color.get_status(clock.now)["active_tool_id"], sd.file_position))
+                              color.get_status(clock.now)["active_tool_id"], sd.file_position,
+                              exclude.get_status(clock.now)["current_object"]))
 
         for name in ("SET_PIN", "MANUAL_STEPPER",
                      "RESPOND", "M400", "M104", "M140", "SET_HEATER_TEMPERATURE",
@@ -188,7 +195,8 @@ class C5SdLifecycleTest(MatrixCase):
                    "SDCARD_PRINT_FILE", "SDCARD_RESET_FILE", "SET_PRINT_STATS_INFO",
                    "SET_IDLE_TIMEOUT", "SET_FAN_SPEED", "M104")
         for callback in host.handlers["klippy:connect"]:
-            if callback.__self__ is pause or getattr(callback.__self__, "alias", None) in aliases:
+            if (callback.__self__ in (pause, exclude)
+                    or getattr(callback.__self__, "alias", None) in aliases):
                 callback()
         for section, macro in host.objects.items():
             if section.startswith("gcode_macro "):
@@ -206,6 +214,8 @@ class C5SdLifecycleTest(MatrixCase):
         if self.scenario == "grab_failure":
             model.fail_grab = color.retry
         header = "SET_PRINT_STATS_INFO TOTAL_LAYER=10 CURRENT_LAYER=3\nSD_TEST_MARK ID=1\n"
+        if self.scenario == "success":
+            header = "EXCLUDE_OBJECT_START NAME=PART\n" + header
         change = "T1 ; смена головы\n"
         after_change = "SD_TEST_MARK ID=2\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=3\n"
         pause_line = "" if self.scenario == "grab_failure" else "PAUSE\n"
@@ -233,6 +243,7 @@ class C5SdLifecycleTest(MatrixCase):
             self.assertEqual([mark[0] for mark in marks], [1, 2, 3])
             self.assertAlmostEqual(marks[1][1][2], 17.)
             self.assertEqual(marks[1][2], 1)
+            self.assertEqual([mark[4] for mark in marks], ["PART"] * 3)
             self.assertEqual(marks[2][1][:3], (130., 130., 12.))
             self.assertEqual(sd.file_position, len((header + change + after_change + pause_line).encode("utf-8")))
             self.assertFalse(sd.change_filament)
@@ -249,6 +260,8 @@ class C5SdLifecycleTest(MatrixCase):
         self.assertEqual(marks[3][2], 1)
         self.assertEqual(marks[-1][1][:3], (130., 130., 12.))
         self.assertEqual(marks[-1][2], 2)
+        if self.scenario == "success":
+            self.assertEqual([mark[4] for mark in marks], ["PART"] * 5)
         self.assertEqual(color.get_status(clock.now)["active_tool_id"], 2)
         self.assertEqual(model.latched, 2)
         self.assertEqual(model.home.count("RELEASED"), 1)
