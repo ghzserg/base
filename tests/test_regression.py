@@ -46,6 +46,7 @@ from resonance_test import ResonanceTest
 from print_entry_test import PrintEntryTest
 from historical_test import ContractViolation, HistoricalTest
 from module_color_test import ModuleColorTest
+from module_afc_test import ModuleAfcTest
 from module_sensors_test import ModuleSensorsTest
 from localization_test import LANGUAGES, TranslationTest, RussianMessagesTest, RussianColorTest
 
@@ -84,6 +85,7 @@ GROUPS = (
     ("print_entry", PrintEntryTest),
     ("historical", HistoricalTest),
     ("module_color", ModuleColorTest),
+    ("module_afc", ModuleAfcTest),
     ("module_sensors", ModuleSensorsTest),
     ("translations", TranslationTest),
     ("russian_messages", RussianMessagesTest),
