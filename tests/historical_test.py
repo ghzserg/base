@@ -34,6 +34,15 @@ class Mutation:
 # Обратные изменения из реальных коммитов. Для удалённых блоков
 # используются эквивалентные старому поведению выражения.
 MUTATIONS = (
+    Mutation("ifs_cycle_restore_z_missing", "zmod#895 / полный цикл", "ifs_cycle",
+             "AD5X", False, "gcode_macro _RESTORE_POSITION_AFTER_FILAMENT_CHANGE",
+             "G1 Z{restore_z} F30000", "", "ifs.cycle_xyz"),
+    Mutation("ifs_cycle_restore_gcode_missing", "zmod#895 / полный цикл", "ifs_cycle",
+             "AD5X", False, "gcode_macro _RESTORE_POSITION_AFTER_FILAMENT_CHANGE",
+             "RESTORE_GCODE_STATE MOVE=0 NAME=change_filament", "", "ifs.cycle_gcode"),
+    Mutation("ifs_cycle_restore_limits_missing", "zmod#895 / полный цикл", "ifs_cycle",
+             "AD5X", False, "gcode_macro END_CHANGE_FILAMENT",
+             "_RESTORE_MOTION_LIMITS", "", "ifs.cycle_limits"),
     Mutation("ifs_early_parking_missing", "zmod#895 / эксперимент", "ifs_early_parking",
              "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
              "_MOVE_TO_CUT_PREPARE_POSITION", "",
@@ -256,7 +265,7 @@ class HistoricalTest(MatrixCase):
                 if line.strip() and not line.lstrip().startswith(("#", ";"))]
 
     def run_contract(self, check, mutation=None):
-        if mutation is None and check != "ifs_early_parking":
+        if mutation is None and check not in ("ifs_early_parking", "ifs_early_cycle"):
             m = self.macros()
         else:
             original = self.context.config
@@ -264,7 +273,7 @@ class HistoricalTest(MatrixCase):
             def config(*args):
                 tree, cfg, directory = original(*args)
                 cfg = deepcopy(cfg)
-                if check == "ifs_early_parking":
+                if check in ("ifs_early_parking", "ifs_early_cycle"):
                     mutate_config(cfg, EARLY_PARKING)
                 if mutation is not None:
                     mutate_config(cfg, mutation)
@@ -282,13 +291,21 @@ class HistoricalTest(MatrixCase):
         if self.profile.repo in ("z_ff5m", "z_ad5x"):
             checks.append("pause_timer")
         if self.profile.repo == "z_ad5x" and not self.screen:
-            checks.extend(("ifs_parking", "ifs_early_parking"))
+            checks.extend(("ifs_parking", "ifs_early_parking", "ifs_cycle", "ifs_early_cycle"))
         if self.profile.repo == "z_c5pro":
             checks.append("material")
             checks.extend(["sensor_index"] if self.screen else
                           ["heater_timer", "filament_reset"])
         for check in checks:
             self.run_contract(check)
+
+    def check_ifs_cycle(self, m):
+        from ifs_cycle_test import check_cycle
+        check_cycle(self, m, early=False)
+
+    def check_ifs_early_cycle(self, m):
+        from ifs_cycle_test import check_cycle
+        check_cycle(self, m, early=True)
 
     def check_ifs_early_parking(self, m):
         self.check_ifs_parking(m)
