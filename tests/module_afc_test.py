@@ -99,6 +99,7 @@ class ModuleAfcTest(MatrixCase):
 
         def require_map(host, clock, expected, code):
             clock.advance(clock.now + 2.)
+            host.objects["AFC"].get_status(clock.now)
             actual = json.loads(mapping.read_text())
             if actual != expected:
                 raise ContractViolation(code, f"Карта на диске: {actual}, ожидалось {expected}")
