@@ -101,12 +101,15 @@ runs:
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
           /klippy/extras/delayed_gcode.py
           /klippy/extras/virtual_sdcard.py
+          /klippy/extras/aio_executor.py
           /klippy/extras/print_stats.py
           /klippy/extras/filament_switch_sensor.py
+          /klippy/extras/temperature_sensor.py
           /klippy/toolhead.py
           /klippy/extras/exclude_object.py
           /klippy/extras/fan.py
@@ -125,6 +128,7 @@ runs:
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
           /klippy/extras/delayed_gcode.py
@@ -144,7 +148,7 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
-    - run: python -m pip install 'Jinja2==3.1.6' 'requests>=2.31,<3' 'pyserial==3.5'
+    - run: python -m pip install 'Jinja2==3.1.6' 'requests>=2.31,<3' 'pyserial==3.5' 'cffi>=1.15,<3'
       shell: bash
     - run: sudo apt-get install -y bubblewrap
       shell: bash

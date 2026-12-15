@@ -34,12 +34,19 @@ from maintenance_test import MaintenanceTest
 from mesh_calibration_test import MeshCalibrationTest
 from md5_test import Md5Test
 from movement_test import MovementTest
+from motion_state_test import MotionStateTest
+from toolchange_state_test import ToolchangeStateTest
+from ifs_lifecycle_test import IfsLifecycleTest
+from tenz_test import TenzTest
+from module_registry_test import ModuleRegistryTest
+from c5_sd_lifecycle_test import C5SdLifecycleTest
 from filament_test import FilamentTest
 from restore_test import RestoreTest
 from resonance_test import ResonanceTest
 from print_entry_test import PrintEntryTest
 from historical_test import ContractViolation, HistoricalTest
 from module_color_test import ModuleColorTest
+from module_afc_test import ModuleAfcTest
 from module_sensors_test import ModuleSensorsTest
 from localization_test import LANGUAGES, TranslationTest, RussianMessagesTest, RussianColorTest
 
@@ -66,12 +73,19 @@ GROUPS = (
     ("mesh_calibration", MeshCalibrationTest),
     ("md5", Md5Test),
     ("movement", MovementTest),
+    ("motion_state", MotionStateTest),
+    ("toolchange_state", ToolchangeStateTest),
+    ("ifs_lifecycle", IfsLifecycleTest),
+    ("tenz", TenzTest),
+    ("module_registry", ModuleRegistryTest),
+    ("c5_sd_lifecycle", C5SdLifecycleTest),
     ("filament", FilamentTest),
     ("restore", RestoreTest),
     ("resonance", ResonanceTest),
     ("print_entry", PrintEntryTest),
     ("historical", HistoricalTest),
     ("module_color", ModuleColorTest),
+    ("module_afc", ModuleAfcTest),
     ("module_sensors", ModuleSensorsTest),
     ("translations", TranslationTest),
     ("russian_messages", RussianMessagesTest),
