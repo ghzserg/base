@@ -26,6 +26,7 @@ from chamber_test import ChamberTest
 from execution_test import ExecutionTest
 from excluded_fans_test import ExcludedFansTest
 from move_queue_test import MoveQueueTest
+from stepper_timing_test import StepperTimingTest
 from startup_test import StartupTest
 from service_test import ServiceTest
 from display_test import DisplayTest
@@ -58,6 +59,7 @@ GROUPS = (
     ("execution", ExecutionTest),
     ("excluded_fans", ExcludedFansTest),
     ("move_queue", MoveQueueTest),
+    ("stepper_timing", StepperTimingTest),
     ("service", ServiceTest),
     ("display", DisplayTest),
     ("maintenance", MaintenanceTest),
