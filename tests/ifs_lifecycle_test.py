@@ -13,7 +13,7 @@ from harness import DEPS, MatrixCase, load_module
 from sd_source import virtual_sd_source
 from historical_test import ContractViolation, Mutation, mutate_config
 from motion_model import MotionModel
-from printer_boot import PrinterClock
+from printer_boot import PrinterClock, load_persistent_state, seed_variables
 
 
 IFS_LIFECYCLE_MUTATIONS = (
@@ -46,6 +46,9 @@ class IfsLifecycleTest(MatrixCase):
         ("trash2", {"use_trash_on_print": 2}),
         ("sd_success", {"use_trash_on_print": 1}),
         ("sd_unload_failure", {"use_trash_on_print": 1}),
+        ("sd_full_print", {"use_trash_on_print": 1, "disable_priming": 1,
+                           "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
+                           "load_zoffset": 0, "remove_filament": 0}),
     )
 
     def runTest(self, mutation=None):
@@ -130,6 +133,7 @@ class IfsLifecycleTest(MatrixCase):
         physical_channel = 2
         failed_feed = False
         sd_scenario = self.scenario.startswith("sd_")
+        full_print = self.scenario == "sd_full_print"
         unload_stuck = self.scenario in ("unload_stuck", "sd_unload_failure")
         adc = SimpleNamespace(get_last_value=lambda: (10., .8 if present else .5))
         color.query_adc = ifs.query_adc = SimpleNamespace(
@@ -177,15 +181,26 @@ class IfsLifecycleTest(MatrixCase):
                 p["heater_bed"].update(target=temp, temperature=temp)
             elif name == "TEMPERATURE_WAIT":
                 heater = p[gcmd.get("SENSOR")]
-                self.assertGreaterEqual(heater["temperature"], gcmd.get_float("MINIMUM"))
-                self.assertLessEqual(heater["temperature"], gcmd.get_float("MAXIMUM"))
+                self.assertGreaterEqual(heater["temperature"], gcmd.get_float("MINIMUM", float("-inf")))
+                self.assertLessEqual(heater["temperature"], gcmd.get_float("MAXIMUM", float("inf")))
+            elif name == "TURN_OFF_HEATERS":
+                for heater in ("extruder", "heater_bed"):
+                    p[heater].update(target=0., temperature=25., can_extrude=False)
             elif name == "SD_TEST_MARK":
                 self.assertEqual(pause.v_sd.cmd_from_sd, True)
                 marks.append((gcmd.get_int("ID"), tuple(model.position),
                               physical_channel, pause.v_sd.file_position))
+                if full_print:
+                    self.assertEqual(stats.state, "printing")
+                    status = model.gcode_move.get_status()
+                    print_marks.append((tuple(status["gcode_position"]),
+                                        p["extruder"]["target"], p["heater_bed"]["target"],
+                                        status["absolute_coordinates"], status["absolute_extrude"]))
             elif name == "_SET_FAN_SPEED":
-                self.assertEqual(gcmd.get("FAN"), "fanM106")
-                p["fan_generic fanM106"]["speed"] = gcmd.get_float("SPEED")
+                fan = gcmd.get("FAN")
+                if not full_print:
+                    self.assertEqual(fan, "fanM106")
+                p.setdefault("fan_generic " + fan, {})["speed"] = gcmd.get_float("SPEED")
             elif name == "_SET_FILAMENT_SENSOR":
                 sensors[gcmd.get("SENSOR")]["enabled"] = bool(gcmd.get_int("ENABLE"))
             elif name == "SET_VELOCITY_LIMIT":
@@ -215,6 +230,14 @@ class IfsLifecycleTest(MatrixCase):
         for callback in host.handlers["klippy:connect"]:
             if getattr(callback.__self__, "alias", None) == "SET_FAN_SPEED":
                 callback()
+        if full_print:
+            # Не заменяем зарегистрированные команды IFS или макросы.
+            # Системные службы и MCU остаются аппаратными границами.
+            for name in ("RUN_SHELL_COMMAND", "ZCONTROL_AUTO", "ZCONTROL_Z", "LOAD_CELL_TARE",
+                         "SET_SKEW", "SET_INPUT_SHAPER", "TURN_OFF_HEATERS", "M107",
+                         "QUERY_PROBE", "RESET_FILAMENT_SENSOR", "SET_PIN", "SET_LED"):
+                if name not in dispatch.ready_gcode_handlers:
+                    dispatch.register_command(name, hardware)
         if sd_scenario:
             # PrintStats и PauseResume из соответствующего Klipper,
             # VirtualSD именно из модификации AD5X, не из форка Klipper.
@@ -240,6 +263,24 @@ class IfsLifecycleTest(MatrixCase):
             sd = load_module(source.parent, source.name).load_config(
                 host.section(cfg, "virtual_sdcard"))
             host.objects["virtual_sdcard"] = sd
+            if full_print:
+                # Настоящие save_variables/zmod; готовность только zmod,
+                # без запуска UART-потока IFS или фоновых задач Flashforge.
+                variables = native.with_name("variables.cfg")
+                seed_variables(tree, variables, self.save_variables)
+                load_persistent_state(m, tree, directory, variables, self.new)
+                host.objects["zmod"]._handle_ready()
+                exclude = load_module(directory, "extras/exclude_object.py").load_config(
+                    host.section(cfg, "exclude_object"))
+                host.objects["exclude_object"] = exclude
+                host.objects["tuning_tower"] = SimpleNamespace(is_active=lambda: False)
+                settings = p["configfile"]["settings"]
+                settings["virtual_sdcard"] = {"path": str(native.parent) + "/"}
+                settings.update({section.lower(): settings.get(section.lower(), {})
+                                 for section in cfg.sections() if section.startswith("gcode_macro ")})
+                host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+                p["extruder"].update(target=0., temperature=25., can_extrude=False)
+                p["heater_bed"].update(target=0., temperature=25.)
             pause = load_module(directory, "extras/pause_resume.py").load_config(
                 host.section(cfg, "pause_resume"))
             host.objects["pause_resume"] = pause
@@ -252,7 +293,9 @@ class IfsLifecycleTest(MatrixCase):
                        "SDCARD_PRINT_FILE", "SDCARD_RESET_FILE", "SET_PRINT_STATS_INFO",
                        "SET_IDLE_TIMEOUT")
             for callback in host.handlers["klippy:connect"]:
-                if callback.__self__ is pause or getattr(callback.__self__, "alias", None) in aliases:
+                owner = callback.__self__
+                if (owner is pause or (full_print and owner is exclude)
+                        or getattr(owner, "alias", None) in aliases):
                     callback()
             # Таймер запускается уже после выхода из диспетчера. Поэтому
             # сохраняем регистрацию цепочек на весь жизненный цикл, а не
@@ -266,6 +309,7 @@ class IfsLifecycleTest(MatrixCase):
                         host.chained.add(alias)
                     macro.template.run_gcode_from_command = record
             marks = []
+            print_marks = []
         else:
             host.objects["pause_resume"] = SimpleNamespace(
                 send_pause_command=lambda: calls.append(("SEND_PAUSE", {})))
@@ -275,6 +319,57 @@ class IfsLifecycleTest(MatrixCase):
         uart.clear()
         responses.clear()
 
+        if full_print:
+            file = native.with_name("full_print.gcode")
+            start = "START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\n"
+            header = ("G90\nM83\nG92 E0\nG1 X100 Y110 Z12 E1 F1200\n"
+                      "SET_PRINT_STATS_INFO TOTAL_LAYER=10 CURRENT_LAYER=3\n"
+                      "SD_TEST_MARK ID=1\n")
+            change = "T1 ; смена прутка\n"
+            middle = "SD_TEST_MARK ID=2\nPAUSE\n"
+            tail = ("T1\nG1 X101 Y111 Z12 E1 F1200\nSD_TEST_MARK ID=3\n"
+                    "END_PRINT\n")
+            file.write_text(start + header + change + middle + tail, encoding="utf-8")
+            host.execute("M23 full_print.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\n"
+                         "SDCARD_ENABLE_FFM ENABLE=1\nM24")
+            clock.advance(clock.now)
+            self.assertEqual(stats.state, "paused")
+            self.assertTrue(pause.is_paused)
+            self.assertEqual([mark[0] for mark in marks], [1, 2])
+            self.assertEqual(sd.file_position, len((start + header + change + middle).encode("utf-8")))
+            self.assertEqual(print_marks[0], ((100., 110., 12., 1.), 210., 60., True, False))
+            for actual, expected in zip(print_marks[1][0], print_marks[0][0]):
+                self.assertAlmostEqual(actual, expected)
+            self.assertEqual(print_marks[1][1:], print_marks[0][1:])
+            self.assertEqual([mark[2] for mark in marks], [2, 4])
+            self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 1)
+            self.assertIn("_PRINT_CLEAR_NOZZLE", host.chained)
+            self.assertIn("_START_PRINT", host.chained)
+            loads = sum(cmd.startswith("F10 ") for cmd in uart)
+            self.assertGreater(loads, 0)
+            host.execute("RESUME")
+            pos = model.gcode_move.get_status()["gcode_position"]
+            for actual, expected in zip(pos, (100., 110., 12., 1.)):
+                self.assertAlmostEqual(actual, expected)
+            clock.advance(clock.now)
+            self.assertEqual([mark[0] for mark in marks], [1, 2, 3])
+            self.assertEqual(print_marks[2], ((101., 111., 12., 2.), 210., 60., True, False))
+            self.assertEqual(marks[-1][2], 4)
+            self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 1)
+            self.assertEqual(sum(cmd.startswith("F10 ") for cmd in uart), loads)
+            self.assertEqual(stats.state, "complete")
+            self.assertEqual(sd.file_position, file.stat().st_size)
+            self.assertIsNone(sd.current_file)
+            self.assertFalse(pause.is_paused)
+            self.assertFalse(sd.change_filament)
+            self.assertFalse(sd.enable_ffm)
+            self.assertEqual(p["extruder"]["target"], 0.)
+            self.assertEqual(p["heater_bed"]["target"], 0.)
+            self.assertEqual(host.objects["gcode_macro END_CHANGE_FILAMENT"].variables["last_data"]["channel"], 99)
+            self.assertIn("F18", uart)
+            self.assertIn("END_PRINT", host.chained)
+            self.assertIn("_COMMON_END_PRINT", host.chained)
+            return
         if sd_scenario:
             # Смещения считаются в байтах UTF-8, включая комментарий к T.
             header = "SET_PRINT_STATS_INFO TOTAL_LAYER=10 CURRENT_LAYER=3\nSD_TEST_MARK ID=1\n"
