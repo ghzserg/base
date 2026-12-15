@@ -1,15 +1,15 @@
 """Ссылки, include, миграция и переключение режимов."""
 import re
 import tempfile
+from collections import Counter
 from pathlib import Path
 
-from harness import ConfigTree, MatrixCase
+from harness import ConfigTree, FAMILIES, MatrixCase, klipper_dir
 
 
 class ConfigTest(MatrixCase):
     def check_links(self, tree):
-        family = {"z_ff5m": "ff5m", "z_ad5x": "ad5x",
-                  "z_c5pro": "c5pro"}[tree.profile.repo]
+        family = FAMILIES[tree.profile.repo]
         expected = {"base.cfg": "base.cfg", "base_mod.cfg": "base_mod.cfg",
                     "base_display_off.cfg": "base_display_off.cfg",
                     "base_klippernew.cfg": "base_klippernew.cfg",
@@ -38,14 +38,29 @@ class ConfigTest(MatrixCase):
         for name in ("shell.cfg", "moonraker.conf", "KAMP"):
             self.assertEqual((tree.mod / name).readlink(), tree.target / name)
             self.assertTrue((tree.mod / name).exists())
-        for path in tree.mod.iterdir():
-            self.assertTrue(path.is_symlink() and path.exists(), path)
+        self.assertEqual({path.name for path in tree.mod.iterdir()},
+                         set(expected) | {"shell.cfg", "moonraker.conf", "KAMP"})
 
     def check_mode(self, tree, screen, new, motion):
         includes = re.findall(r"^\[include (.*?)\]$", tree.printer.read_text(), re.M)
+        self.assertEqual(len(includes), len(set(includes)), includes)
+        c5 = tree.profile.repo == "z_c5pro"
+        if c5:
+            backend = "usr/data/zmod/klipper" if new else "usr/prog/klipper"
+            self.assertEqual(tree.c5_klipper_entrypoint(new),
+                             Path(backend) / "klippy/klippy.py")
+        anchor = "printer.motor.cfg" if c5 else "printer.base.cfg"
+        screen_config = "./mod/mod.cfg" if screen else "./mod/display_off.cfg"
+        self.assertLess(includes.index(anchor), includes.index(screen_config))
+        self.assertLess(includes.index(screen_config), includes.index("./mod_data/plugins.cfg"))
+        if not c5 and (new or tree.profile.repo == "z_ff5m"):
+            klipper = "./mod/klippernew.cfg" if new else "./mod/klipper11.cfg"
+            self.assertEqual(includes.index(klipper), includes.index(anchor) + 1)
+            self.assertLess(includes.index(klipper), includes.index(screen_config))
+        self.assertNotIn("./mod/klipper13.cfg", includes)
         self.assertEqual(includes.count("./mod/mod.cfg"), int(screen))
         self.assertEqual(includes.count("./mod/display_off.cfg"), int(not screen))
-        self.assertEqual(includes.count("./mod/klippernew.cfg"), int(new))
+        self.assertEqual(includes.count("./mod/klippernew.cfg"), int(new and not c5))
         ad5m = tree.profile.repo == "z_ff5m"
         self.assertEqual(includes.count("./mod/klipper11.cfg"), int(ad5m and not new))
         for name, selected in {
@@ -56,30 +71,66 @@ class ConfigTest(MatrixCase):
             self.assertEqual(includes.count("./mod/" + name), int(bool(selected)), name)
         for path in ("./mod_data/user.cfg", "./mod_data/plugins.cfg"):
             self.assertEqual(includes.count(path), 1)
-        mode = "./mod/mod.cfg" if screen else "./mod/display_off.cfg"
-        hardware = "printer.motor.cfg" if tree.profile.repo == "z_c5pro" else "printer.base.cfg"
-        self.assertLess(includes.index(hardware), includes.index(mode))
-        self.assertLess(includes.index(mode), includes.index("./mod_data/plugins.cfg"))
         self.assertLess(includes.index("./mod_data/plugins.cfg"),
                         includes.index("./mod_data/user.cfg"))
-        if new or ad5m:
-            klipper = "./mod/klippernew.cfg" if new else "./mod/klipper11.cfg"
-            self.assertLess(includes.index(hardware), includes.index(klipper))
-            self.assertLess(includes.index(klipper), includes.index(mode))
-        self.assertNotIn("./mod/klipper13.cfg", includes)
         if new or not ad5m:
-            self.assertIn("minimum_cruise_ratio:", tree.hardware.read_text())
-            self.assertNotIn("max_accel_to_decel:", tree.hardware.read_text())
+            self.assertRegex(tree.hardware.read_text(), r"(?m)^minimum_cruise_ratio:")
+            self.assertNotRegex(tree.hardware.read_text(), r"(?m)^max_accel_to_decel:")
         else:
-            self.assertIn("max_accel_to_decel:", tree.hardware.read_text())
-            self.assertNotIn("minimum_cruise_ratio:", tree.hardware.read_text())
+            self.assertRegex(tree.hardware.read_text(), r"(?m)^max_accel_to_decel:")
+            self.assertNotRegex(tree.hardware.read_text(), r"(?m)^minimum_cruise_ratio:")
+
+    def check_include_tree(self, tree, included, screen):
+        files = Counter(included)
+        duplicates = [path for path, count in files.items() if count > 1]
+        self.assertEqual(duplicates, [])
+        self.assertTrue(all(path.is_relative_to(tree.root) for path in included))
+        selected = (tree.mod / ("mod.cfg" if screen else "display_off.cfg")).resolve()
+        inactive = (tree.mod / ("display_off.cfg" if screen else "mod.cfg")).resolve()
+        plugin, user = (tree.data / (name + ".cfg") for name in ("plugins", "user"))
+        self.assertNotIn(inactive, files)
+        self.assertLess(included.index(selected), included.index(plugin))
+        self.assertLess(included.index(plugin), included.index(user))
+
+    def check_stock_overlay(self, tree, directory):
+        shell = tree.target / ".shell"
+        extras = directory / "extras"
+        family = FAMILIES[tree.profile.repo]
+        modules = ["zmod.py", "ens160.py"]
+        if family != "ff5m":
+            modules += ["zmod_color.py", "zmod_afc.py"]
+        if family == "ad5x":
+            modules += ["zmod_tenz.py", "zmod_ifs.py",
+                        "zmod_ifs_switch_sensor.py", "zmod_ifs_motion_sensor.py"]
+        for name in modules:
+            self.assertEqual((extras / name).readlink(), shell / name)
+            self.assertTrue((extras / name).is_file(), name)
+        self.assertIn("zmod 1.1", (directory / "webhooks.py").read_text())
+        self.assertIn("zmod save_variables 2", (extras / "save_variables.py").read_text())
+        self.assertIn("zmod_1.0", (extras / "gcode_shell_command.py").read_text())
+        self.assertFalse((extras / "load_cell_tare.py").is_symlink())
+        self.assertFalse((extras / "load_cell_tare.py").exists())
+        if family == "ff5m":
+            self.assertIn("Zcontrol 1.25", (extras / "spi_temperature.py").read_text())
+            self.assertIn("receive_time", (extras / "buttons.py").read_text())
+            self.assertIn("zmod 1.2", (directory.parent / "start.sh").read_text())
+        elif family == "ad5x":
+            native = klipper_dir(tree.profile, False) / "extras/virtual_sdcard.py"
+            expected = native if "zmod 1.14" in native.read_text() else shell / "virtual_sdcard.py"
+            self.assertEqual((extras / "virtual_sdcard.py").read_bytes(), expected.read_bytes())
+        else:
+            version, = (tree.root / "usr/prog/PROGRAM/software").iterdir()
+            expected = shell / "klipper" / f"{version.name}_virtual_sdcard.py"
+            self.assertEqual((extras / "virtual_sdcard.py").read_bytes(),
+                             expected.read_bytes())
+            self.assertNotIn("M400", (extras / "filament_switch_sensor.py").read_text())
 
     def runTest(self):
         profile, lang, screen, new = self.profile, self.lang, self.screen, self.new
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             tree = ConfigTree(Path(path), profile, lang, self.context.generated)
-            self.check_links(tree)
             tree.set_mode(screen, new, profile.motion)
+            self.check_links(tree)
             self.check_mode(tree, screen, new, profile.motion)
             # Меняем каждый параметр отдельно, затем все вместе и обратно.
             other_motion = 1 - profile.motion if profile.repo == "z_ff5m" else 0
@@ -114,4 +165,15 @@ class ConfigTest(MatrixCase):
             tree.set_mode(screen, new, profile.motion)
             self.assertEqual(before, (tree.printer.read_bytes(),
                                       tree.hardware.read_bytes()))
-            tree.load(new)
+            clean_tree, _, directory = self.context.config(profile, lang, screen, new)
+            if not new:
+                self.check_stock_overlay(clean_tree, directory)
+            cfg, included = tree.load(directory)
+            self.check_include_tree(tree, included, screen)
+            if profile.repo == "z_ff5m":
+                toggle = "filament_switch_sensor e0_sensor"
+                motion = "filament_motion_sensor e0_sensor"
+                self.assertEqual(cfg.has_section(toggle), not profile.motion)
+                self.assertEqual(cfg.has_section(motion), bool(profile.motion))
+                if not profile.motion and not screen:
+                    self.assertEqual(cfg.get(toggle, "runout_gcode").strip(), "_RUNOUT_ACTION")

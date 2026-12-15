@@ -1,4 +1,6 @@
 """Выполнение цепочки MESH_TEST и проверка остановки при ошибке."""
+import logging
+
 from harness import MatrixCase
 
 
@@ -27,7 +29,7 @@ class MeshChainTest(MatrixCase):
         # не исполняются. KAMP проверяется своей группой.
         boundaries = {"PROBE", "LOAD_CELL_TARE", "KAMP"}
         if self.scenario == "reject":
-            with self.assertRaises(m.error):
+            with self.assertLogs(level=logging.ERROR), self.assertRaises(m.error):
                 m.host.execute("_MESH_TEST\n"
                                "SET_GCODE_VARIABLE MACRO=_TEST_POINT "
                                "VARIABLE=temp_z_offset VALUE=9",

@@ -17,6 +17,7 @@ from cancel_print_test import CancelPrintTest
 from mesh_test import MeshTest
 from kamp_test import KampTest
 from chamber_test import ChamberTest
+from execution_test import ExecutionTest
 
 
 GROUPS = (
@@ -30,6 +31,7 @@ GROUPS = (
     ("mesh_chain", MeshChainTest),
     ("kamp", KampTest),
     ("chamber", ChamberTest),
+    ("execution", ExecutionTest),
 )
 
 

@@ -1,4 +1,6 @@
 """Проверка карты стола и коррекции Z-offset."""
+import logging
+
 from harness import MatrixCase
 
 
@@ -20,7 +22,7 @@ class MeshTest(MatrixCase):
         self.assertFalse(any(c.startswith("KAMP ") for c in m.render("_MESH_COMPARE")))
         for delta in (-0.8, 0.8):
             m.set_probe(delta)
-            with self.assertRaises(m.error):
+            with self.assertLogs(level=logging.ERROR), self.assertRaises(m.error):
                 m.render("_MESH_COMPARE")
             m.variables["mesh_test"] = 2
             self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0",
@@ -32,7 +34,7 @@ class MeshTest(MatrixCase):
         adjust = next(c for c in point if c.startswith("_SET_GCODE_OFFSET_FAST Z_ADJUST="))
         self.assertAlmostEqual(float(adjust.split("Z_ADJUST=")[1].split()[0]), 0.1)
         m.set_probe(0.8)
-        with self.assertRaises(m.error):
+        with self.assertLogs(level=logging.ERROR), self.assertRaises(m.error):
             m.render("_TEST_POINT", X=20, Y=20, Z=m.probe_offset)
         m.variables["mesh_test"] = 4
         self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0",

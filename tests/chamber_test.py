@@ -1,4 +1,6 @@
 """Нагрев камеры C5 Pro."""
+import logging
+
 from harness import MatrixCase
 
 
@@ -11,5 +13,5 @@ class ChamberTest(MatrixCase):
                          ["_T_HEATER TEMP=50.0 WAIT=1 MIN_TEMP=40.0"])
         self.assertIn('TEMPERATURE_WAIT SENSOR="heater_generic chamber_heater" MINIMUM=40.0',
                       m.render("_T_HEATER", TEMP=50, WAIT=1, MIN_TEMP=40))
-        with self.assertRaises(m.error):
+        with self.assertLogs(level=logging.ERROR), self.assertRaises(m.error):
             m.render("_T_HEATER", TEMP=50, WAIT=1, MIN_TEMP=60)

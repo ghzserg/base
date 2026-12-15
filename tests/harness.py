@@ -1,32 +1,35 @@
 """Общий стенд регрессионных тестов Z-Mod."""
-import ast
 import configparser
 import importlib.util
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from collections import defaultdict
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 BASE = Path(__file__).resolve().parents[1]
 DEPS = Path(os.environ.get("ZMOD_TEST_DEPS", BASE / ".test-deps")).resolve()
 LANGS = tuple(os.environ.get("ZMOD_TEST_LANGS", "en,ru").split(","))
 GENERATOR_PYTHON = os.environ.get("ZMOD_GENERATOR_PYTHON", "python3.12")
-REPOS = ("z_ff5m", "z_ad5x", "z_c5pro")
+FAMILIES = {"z_ff5m": "ff5m", "z_ad5x": "ad5x", "z_c5pro": "c5pro"}
 STOCK = {
     "z_ff5m": "stock/opt/klipper/klippy",
     "z_ad5x": "stock5x/usr/prog/klipper/klippy",
     "z_c5pro": "stockc5pro/usr/prog/klipper/klippy",
 }
 KLIPPER_REPOS = ("FF", "zmod_klipper", "zmod_klipper_c5")
+FIRMWARE_CONFIG = DEPS / "zmod/Native_firmware/config"
 
 
 def klipper_dir(profile, new):
@@ -48,7 +51,7 @@ def load_module(directory, filename):
 
 
 class KlipperHost:
-    """Тестовая замена оборудования и регистрации команд, не макродвижка."""
+    """Объекты принтера, необходимые для запуска реального кода Klipper."""
 
     def __init__(self, directory):
         self.configfile = load_module(directory, "configfile.py")
@@ -56,26 +59,28 @@ class KlipperHost:
         self.macro = load_module(directory, "extras/gcode_macro.py")
         self.status = {}
         self.objects = {}
-        self.scripts = []
+        self.handlers = defaultdict(list)
         self.rendered = set()
         self.chained = set()
         self.trace = []
         self.command_error = self.gcode.CommandError
         self.config_error = configparser.Error
-        self.dispatch = SimpleNamespace(
-            error=self.command_error,
-            register_command=lambda *args, **kwargs: None,
-            register_mux_command=lambda *args, **kwargs: None,
-            is_traditional_gcode=lambda cmd:
-                self.gcode.GCodeDispatch.is_traditional_gcode(None, cmd),
-            respond_info=lambda *args, **kwargs: None,
-            respond_raw=lambda *args, **kwargs: None,
-            run_script_from_command=self.scripts.append,
-        )
-        self.objects["gcode"] = self.dispatch
         self.reactor = SimpleNamespace(monotonic=lambda: 0.,
-                                       assert_no_pause=nullcontext,
-                                       mutex=nullcontext)
+                                       mutex=nullcontext,
+                                       assert_no_pause=nullcontext)
+        self.dispatch = self.gcode.GCodeDispatch(self)
+        self.objects["gcode"] = self.dispatch
+        self.dispatch.register_output_handler(self.check_response)
+
+    def check_response(self, response):
+        if response.startswith("// Unknown command:"):
+            raise self.command_error(response)
+
+    def get_start_args(self):
+        return {}
+
+    def add_object(self, name, obj):
+        self.objects[name] = obj
 
     def lookup_object(self, name, default=None):
         if name in self.objects:
@@ -84,21 +89,19 @@ class KlipperHost:
             return SimpleNamespace(get_status=lambda eventtime: self.status[name])
         return default
 
-    def lookup_objects(self):
+    def lookup_objects(self, module=None):
         return [(name, self.lookup_object(name))
-                for name in set(self.objects) | set(self.status)]
+                for name in set(self.objects) | set(self.status)
+                if module is None or name.split()[0] == module]
 
     def get_reactor(self):
         return self.reactor
 
-    def register_event_handler(self, *args):
-        pass
+    def register_event_handler(self, event, callback):
+        self.handlers[event].append(callback)
 
-    def get_start_args(self):
-        return {}
-
-    def send_event(self, *args):
-        pass
+    def send_event(self, event, *args):
+        return [callback(*args) for callback in self.handlers[event]]
 
     def load_object(self, config, name):
         return self.objects[name]
@@ -106,14 +109,27 @@ class KlipperHost:
     def invoke_shutdown(self, message):
         raise self.command_error(message)
 
-    def read_config(self, path):
+    def read_config(self, path, included=None):
         # В Klipper 14 read_config не обрабатывает include; используем его
         # штатный ConfigFileReader. У родных версий — PrinterConfig.
-        if hasattr(self.configfile, "ConfigFileReader"):
+        modern = hasattr(self.configfile, "ConfigFileReader")
+        if modern:
             reader = self.configfile.ConfigFileReader()
-            return reader.build_fileconfig_with_includes(
-                reader.read_config_file(str(path)), str(path))
-        return self.configfile.PrinterConfig(self).read_config(str(path)).fileconfig
+            read_file = "read_config_file"
+        else:
+            reader = self.configfile.PrinterConfig(self)
+            read_file = "_read_config_file"
+        read = getattr(reader, read_file)
+
+        def track(filename):
+            if included is not None:
+                included.append(Path(filename).resolve())
+            return read(filename)
+
+        with patch.object(reader, read_file, track):
+            if modern:
+                return reader.build_fileconfig_with_includes(track(str(path)), str(path))
+            return reader.read_config(str(path)).fileconfig
 
     def section(self, config, section):
         return self.configfile.ConfigWrapper(self, config, {}, section)
@@ -147,63 +163,44 @@ class KlipperHost:
         params = {key: str(value) for key, value in params.items()}
         line = " ".join([name] + [f"{key}={value}" for key, value in params.items()])
         command = self.gcode.GCodeCommand(self.dispatch, name, line, params, False)
-        self.scripts.clear()
-        macro.cmd(command)
-        if len(self.scripts) != 1:
-            raise AssertionError(f"{name}: ожидался один результат макроса")
-        self.rendered.add(name.upper())
-        return self.scripts[0]
+        with patch.object(self.dispatch, "run_script_from_command") as execution:
+            macro.cmd(command)
+            execution.assert_called_once()
+            self.rendered.add(name.upper())
+            return execution.call_args.args[0]
 
     def execute(self, script, external=(), boundaries=()):
-        # Реальный разбор G-code; неизвестные команды запрещены.
-        # Аппаратные команды и явно выбранные границы сценария только записываются.
-        dispatch = self.gcode.GCodeDispatch(self)
-        dispatch.gcode_handlers = {}
-        macros = {obj.alias: obj for name, obj in self.objects.items()
-                  if name.startswith("gcode_macro ")}
+        # Сценарий карты перехватывает только команды на границе оборудования.
+        dispatch = self.dispatch
         self.trace = []
+        handlers = dispatch.ready_gcode_handlers.copy()
 
-        def command(gcmd):
-            name = gcmd.get_command()
-            line = gcmd.get_commandline()
-            if name in boundaries:
-                self.trace.append(("boundary", name, line))
-            elif name == "SET_GCODE_VARIABLE":
-                dispatch._get_extended_params(gcmd)
-                self.trace.append(("variable", name, line))
-                self.set_variable(gcmd.get("MACRO"), gcmd.get("VARIABLE"),
-                                  gcmd.get("VALUE"))
-            elif name == "SAVE_VARIABLE":
-                dispatch._get_extended_params(gcmd)
-                self.trace.append(("save", name, line))
-                try:
-                    value = ast.literal_eval(gcmd.get("VALUE"))
-                except (ValueError, SyntaxError) as exc:
-                    raise gcmd.error(str(exc))
-                self.status["save_variables"]["variables"][gcmd.get("VARIABLE")] = value
-            elif name in macros:
-                if not dispatch.is_traditional_gcode(name):
-                    dispatch._get_extended_params(gcmd)
-                self.trace.append(("macro", name, line))
-                macros[name].cmd(gcmd)
-                self.chained.add(name)
-            elif name in external:
-                self.trace.append(("external", name, line))
-            else:
-                raise gcmd.error("Неизвестная команда стенда: " + line)
+        def trace(kind, handler=None):
+            def callback(gcmd):
+                name = gcmd.get_command()
+                self.trace.append((kind, name, gcmd.get_commandline()))
+                if handler is not None:
+                    handler(gcmd)
+                if kind == "macro":
+                    self.chained.add(name)
+            return callback
 
-        def run_script(commands):
-            commands = [line for line in commands.splitlines()
-                        if line.strip() and not line.lstrip().startswith(("#", ";"))]
-            dispatch._process_commands(commands, need_ack=False)
-
-        dispatch.cmd_default = command
-        previous = self.dispatch.run_script_from_command
-        self.dispatch.run_script_from_command = run_script
+        for section in self.objects:
+            if section.startswith("gcode_macro "):
+                name = section.split()[1].upper()
+                if name in handlers:
+                    handlers[name] = trace("macro", handlers[name])
+        handlers["SET_GCODE_VARIABLE"] = trace("variable", handlers["SET_GCODE_VARIABLE"])
+        handlers.update((name, trace("external")) for name in external)
+        handlers.update((name, trace("boundary")) for name in boundaries)
+        dispatch._handle_ready()
         try:
-            run_script(script)
+            with patch.object(dispatch, "gcode_handlers", handlers):
+                dispatch.run_script(script)
         finally:
-            self.dispatch.run_script_from_command = previous
+            for section, macro in self.objects.items():
+                if section.startswith("gcode_macro "):
+                    self.status[section] = macro.variables
         return self.trace
 
 
@@ -246,14 +243,22 @@ def prepare_sources(work):
     for path in BASE.glob("*.cfg"):
         shutil.copy2(path, source / path.name)
     shutil.copytree(BASE / "csv", source / "csv")
-    output = work / "translate"
-    run([GENERATOR_PYTHON, "make_config_macros.py"], cwd=source / "csv")
-    for lang in LANGS:
-        run([GENERATOR_PYTHON, "translate.py", f"{lang}.csv",
-             str(output) + "/"], cwd=source / "csv")
-        if not (output / lang / "base.cfg").is_file():
-            raise AssertionError(f"Не сгенерированы конфиги {lang}")
-    return output
+    run(["bash", "-ec", 'python3() { "$ZMOD_GENERATOR_PYTHON" "$@"; }; source Make.sh'],
+        cwd=source / "csv", env=dict(os.environ, ZMOD_GENERATOR_PYTHON=GENERATOR_PYTHON))
+    return work / "translate"
+
+
+def isolated_sh(root, code):
+    # Внутри доступны только тестовое дерево, системные утилиты и их библиотеки.
+    args = ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-ipc",
+            "--unshare-uts", "--die-with-parent", "--cap-drop", "ALL",
+            "--bind", str(root), str(root), "--dev", "/dev",
+            "--ro-bind", "/usr/bin", "/bin", "--ro-bind", "/lib", "/lib",
+            "--ro-bind", "/lib64", "/lib64", "--symlink", "/bin", "/usr/bin",
+            "--ro-bind", "/etc/alternatives", "/etc/alternatives",
+            "--chdir", str(root),
+            "/bin/sh", "-uc", code]
+    return run(args, env={"PATH": "/bin", "LC_ALL": "C"})
 
 
 class ConfigTree:
@@ -264,15 +269,10 @@ class ConfigTree:
         repo = DEPS / profile.repo
         self.script = (repo / ".shell/fix_config.sh").read_text()
         settings = (repo / ".shell/0.sh").read_text()
-        self.env = os.environ.copy()
-        for key in ("AD5M", "AD5X", "C5PRO", "MOD_CONF"):
-            match = re.search(rf'^{key}=(.+)$', settings, re.M)
-            self.env[key] = match.group(1).strip("\"'")
-        self.config = root / self.env["MOD_CONF"].lstrip("/")
+        config_path = re.search(r'^MOD_CONF="([^"]+)"$', settings, re.M)[1]
+        self.config = root / config_path.lstrip("/")
         self.data = self.config / "mod_data"
         self.mod = self.config / "mod"
-        self.data.mkdir(parents=True)
-        self.mod.mkdir()
         self.target = root / "usr/data/zmod/zmod"
         self.target.mkdir(parents=True)
         self.translated = self.target / "translate" / lang
@@ -282,86 +282,131 @@ class ConfigTree:
         shutil.copytree(repo / "KAMP", self.target / "KAMP")
         for name in ("shell.cfg", "moonraker.conf"):
             shutil.copy2(repo / name, self.target / name)
+        for theme in (".theme", ".fluidd-theme"):
+            shutil.copytree(repo / ".shell" / theme, self.target / ".shell" / theme)
+        if profile.repo == "z_c5pro":
+            enabled = root / "usr/data/nginx/sites-enabled"
+            available = root / "usr/data/nginx/sites-available"
+            enabled.mkdir(parents=True)
+            available.mkdir()
+            (available / "mainsail").touch()
         auto_run = root / "opt/auto_run.sh"
         auto_run.parent.mkdir(parents=True, exist_ok=True)
         auto_run.write_text(f"MACHINE={profile.machine}\n")
+        family = FAMILIES[profile.repo]
+        firmware = FIRMWARE_CONFIG / ("creator5pro" if family == "c5pro" else family)
+        shutil.copytree(firmware, self.config, dirs_exist_ok=True)
+        self.data.mkdir()
         for name in ("user.cfg", "plugins.cfg", "nozzle.cfg"):
             (self.data / name).write_text("")
         (self.data / "lang.cfg").write_text(f"[zmod]\nlanguage: {lang}\n")
+        (self.data / "user.cfg").write_text(
+            "[gcode_macro _USER_START_PRINT]\ngcode: TEST_AFTER_START\n")
         self.printer = self.config / "printer.cfg"
         self.hardware = self.config / "printer.base.cfg"
-        # Только минимальные аппаратные данные, не копия заводской прошивки.
-        self.hardware.write_text("[printer]\nmax_accel_to_decel: 5000\n"
-                                 "max_velocity: 300\nmax_accel: 5000\n"
-                                 "square_corner_velocity: 5\n")
-        includes = "[include printer.base.cfg]\n# Конфигурация принтера\n"
-        if profile.repo == "z_c5pro":
-            (self.config / "printer.motor.cfg").write_text("")
-            includes += "[include printer.motor.cfg]\n"
-        self.printer.write_text(includes)
-        self.env.update(MOD_CONF=str(self.config), ZLANG=lang,
-                        PRINTER_CFG=str(self.printer),
-                        PRINTER_BASE=str(self.hardware), SANDBOX=str(root),
-                        NEED_REBOOT="0")
-        self.create_links()
+        self.settings = settings.replace(f'MOD_CONF="{config_path}"',
+                                         f'MOD_CONF="{self.config}"')
+        self.settings += f'\nPRINTER_CFG="{self.printer}"\nPRINTER_BASE="{self.hardware}"\n'
+        stock_path = re.search(r'^KLIPPER_DIR="([^"]+)"$', settings, re.M)[1]
+        self.stock = root / stock_path.lstrip("/")
+        self.settings = self.settings.replace(f'KLIPPER_DIR="{stock_path}"',
+                                              f'KLIPPER_DIR="{self.stock}"')
+        self.settings += "NEED_REBOOT=0\n"
+        self.check_link = fragment(self.script, "check_link()", "enable_zmod_ad5m()")
 
-    def create_links(self):
-        # Используем команды выбора ссылок из fix_config.sh, но не запускаем
-        # сам загрузочный скрипт, удаление файлов, службы и другие операции ОС.
-        block = fragment(self.script,
-                         "    check_link ${MOD_CONF}/mod/shell.cfg",
-                         "    if ! [ -f ${MOD_CONF}/mod_data/user.moonraker.conf ]; then")
-        lines = []
-        for raw in block.splitlines():
-            line = raw.strip()
-            if re.fullmatch(r"if \[ \$\{(AD5M|AD5X|C5PRO)\} -eq 1 \]; then", line):
-                lines.append(line)
-            elif line == "fi":
-                lines.append(line)
-            elif "check_link ${MOD_CONF}/mod/" in line:
-                if not (line.startswith("check_link ") or
-                        line.startswith("grep -q '^MACHINE=Adventurer5MPro$' ")):
-                    raise AssertionError(f"Неизвестный выбор ссылки: {line}")
-                lines.append(line)
-            elif line.startswith(("if ", "elif ", "else")):
-                raise AssertionError(f"Новый условный блок ссылок: {line}")
-        commands = "\n".join(lines)
-        for path in ("/usr/data/zmod/zmod", "/opt/auto_run.sh"):
-            commands = commands.replace(path, str(self.root / path.lstrip("/")))
-        # check_link заменён тестовой реализацией: только ссылки в SANDBOX.
-        stub = r'''
-check_link() {
-    case "$1" in "$SANDBOX"/*) ;; *) return 1;; esac
-    case "$2" in "$SANDBOX"/*) ;; *) return 1;; esac
-    ln -sfn -- "$2" "$1"
-}
-'''
-        run(["bash", "-uc", stub + commands + "\n:"], env=self.env, cwd=self.root)
+    def shell(self, code):
+        paths = ("/usr/data/zmod/zmod", "/opt/auto_run.sh", "/usr/prog/config",
+                 "/usr/data/nginx", "/opt/config/rw", "/usr/prog/PROGRAM/software",
+                 "/opt/klipper/start.sh", "/usr/data/zmod/klipper", "/usr/prog/klipper")
+        code = re.sub("|".join(map(re.escape, paths)),
+                      lambda match: str(self.root) + match[0], code)
+        return isolated_sh(self.root, self.settings + self.check_link + code + "\n:")
 
     def set_mode(self, screen, new, motion):
         (self.data / "variables.cfg").write_text(
             f"[Variables]\ndisplay_off = {int(not screen)}\n"
-            f"klippernew = {int(new)}\nmotion_sensor = {motion}\n")
-        # Исполняем реальные блоки выбора include в тестовом каталоге.
-        # Ни fix_config.sh целиком, ни команды управления оборудованием не вызываются.
-        code = fragment(self.script, "    # Удаление 2+ mod_data/user.cfg",
-                        "    # Перенос heater_bed")
-        code += fragment(self.script, "    # klippernew FIX",
-                         '    [ "$(tail -c1 ${PRINTER_BASE})" != "" ]')
-        run(["bash", "-uc", code + "\n:"], env=self.env, cwd=self.root)
+            f"klippernew = {int(new and self.profile.repo != 'z_c5pro')}\n"
+            f"klipper_c5 = {int(new and self.profile.repo == 'z_c5pro')}\n"
+            f"motion_sensor = {motion}\n")
+        self.create_links()
+        config = fragment(self.script, "    # Удаление mainsail.cfg",
+                          "    if [ -f ${MOD_CONF}/mod_data/mesh_data.cfg ]; then")
+        self.shell(config)
 
-    def load(self, new):
-        return KlipperHost(klipper_dir(self.profile, new)).read_config(self.printer)
+    def create_links(self):
+        links = fragment(self.script, "    mkdir -p ${MOD_CONF}/mod\n",
+                         "    if ! [ -f ${MOD_CONF}/mod_data/user.moonraker.conf ]; then")
+        self.shell(links)
+
+    def c5_klipper_entrypoint(self, new):
+        repo = DEPS / self.profile.repo / ".shell"
+        installed = self.root / "usr/data/zmod/klipper/.git"
+        if new:
+            installed.mkdir(parents=True, exist_ok=True)
+            (installed / "config").write_text(
+                '[remote "origin"]\nurl = https://github.com/ghzserg/zmod_klipper_c5.git\n')
+        elif installed.is_dir():
+            shutil.rmtree(installed)
+        startup = (repo / "patch_c5pro.sh").read_text()
+        daemon = (repo / "klipperDaemon").read_text()
+        choose_daemon = fragment(startup, 'if grep -q "klipper_c5 = 1"', "exit")
+        choose_klipper = fragment(daemon, "KLIPPER=", "KLIPPER_CONF=")
+        # Перехватываем только монтирование, затем проверяем выбор Python
+        # в том же фрагменте klipperDaemon, который выполняет принтер.
+        probe = """
+mount() {
+    [ "$1" = --bind ] &&
+    [ "$2" = "${DAEMON_SOURCE}" ] &&
+    [ "$3" = "${DAEMON_TARGET}" ] || exit 1
+    daemon_mounted=1
+}
+"""
+        code = ('DAEMON_SOURCE="/usr/data/zmod/zmod/.shell/klipperDaemon"\n'
+                'DAEMON_TARGET="/usr/prog/klipper/klipperDaemon"\n'
+                'daemon_mounted=0\n' + probe + choose_daemon +
+                'if [ "$daemon_mounted" -eq 1 ]; then\n' + choose_klipper +
+                'else\nKLIPPER=/usr/prog/klipper/klippy/klippy.py\nfi\nprintf "%s\\n" "$KLIPPER"')
+        return Path(self.shell(code)).relative_to(self.root)
+
+    def overlay_stock(self):
+        repo = DEPS / self.profile.repo
+        source = klipper_dir(self.profile, False)
+        shutil.copytree(source, self.stock / "klippy", symlinks=True)
+        for path in (repo / ".shell").glob("*.py"):
+            shutil.copy2(path, self.target / ".shell" / path.name)
+        if self.profile.repo == "z_ff5m":
+            shutil.copy2(source.parent / "start.sh", self.stock)
+            shutil.copy2(repo / ".shell/start.sh", self.target / ".shell")
+        if self.profile.repo == "z_c5pro":
+            # Версия снимка из FF определяет вариант virtual_sdcard.
+            program = "usr/prog/PROGRAM/software"
+            for version in (DEPS / "FF/stockc5pro" / program).glob("*/start.sh"):
+                (self.root / program / version.parent.name).mkdir(parents=True)
+            shutil.copytree(repo / ".shell/klipper", self.target / ".shell/klipper")
+        version = fragment(self.script, "if [ ${C5PRO} -eq 1 ]; then VER_FF=",
+                           "# Разблокировка")
+        overlay = fragment(self.script, '    grep -q "zmod 1.1" ${KLIPPER_DIR}',
+                           '    [ "$(tail -c1 ${PRINTER_BASE})" != "" ]')
+        self.shell(version + overlay)
+        return self.stock / "klippy"
+
+    def load(self, directory):
+        included = []
+        config = KlipperHost(directory).read_config(self.printer, included)
+        return config, included
 
 
 class Macros:
-    def __init__(self, config, profile, lang, new):
+    def __init__(self, config, profile, lang, new, directory):
         self.config = config
-        self.host = KlipperHost(klipper_dir(profile, new))
+        self.host = KlipperHost(directory)
         self.host.load_macros(config)
         self.printer = self.host.status
         self.error = self.host.command_error
-        self.variables = {"klippernew": int(new), "force_md5": 0}
+        self.variables = {
+            "klippernew": int(new and profile.repo != "z_c5pro"),
+            "klipper_c5": int(new and profile.repo == "z_c5pro"), "force_md5": 0,
+        }
         p = self.printer
         client = p["gcode_macro _CLIENT_VARIABLE"]
         low = (client["min_x"] + 10, client["min_y"] + 10)
@@ -396,10 +441,10 @@ class Macros:
             "zmod_color": {"active_tool_id": 0},
             "exclude_object": {"objects": []},
         })
-        if profile.machine == "Creator5Pro":
+        if config.has_section("heater_generic chamber_heater"):
             p["configfile"]["settings"]["heater_generic chamber_heater"] = {
-                "max_temp": 65.0}
-        self.probe_offset = 0.0 if new else 1.0
+                "max_temp": config.getfloat("heater_generic chamber_heater", "max_temp")}
+        self.probe_offset = 0.0 if self.variables["klippernew"] else 1.0
 
     def render(self, name, **params):
         result = self.host.render(name, params)
@@ -417,14 +462,16 @@ class MatrixContext:
         self.inventory = {}
         self.rendered = {}
         self.chained = {}
-        for repo in REPOS:
+        for repo in FAMILIES:
             path = DEPS / repo
             if not (path / ".shell/fix_config.sh").is_file():
                 raise AssertionError(f"Нет checkout {repo}/1.7: {path}")
-            print(f"{repo}: {run(['git', 'rev-parse', 'HEAD'], cwd=path)}", flush=True)
-        for repo in KLIPPER_REPOS:
+        for repo in (*FAMILIES, *KLIPPER_REPOS, "zmod"):
             path = DEPS / repo
-            print(f"{repo}: {run(['git', 'rev-parse', 'HEAD'], cwd=path)}", flush=True)
+            revision = path / ".source-revision"
+            sha = (revision.read_text().strip() if revision.is_file()
+                   else run(["git", "rev-parse", "HEAD"], cwd=path))
+            print(f"{repo}: {sha}", flush=True)
         for profile in PROFILES:
             for new in (False, True):
                 directory = klipper_dir(profile, new)
@@ -439,12 +486,13 @@ class MatrixContext:
         root = Path(tempfile.mkdtemp(dir=self.work))
         tree = ConfigTree(root, profile, lang, self.generated)
         tree.set_mode(screen, new, profile.motion)
-        cfg = tree.load(new)
+        directory = klipper_dir(profile, new) if new else tree.overlay_stock()
+        cfg, _ = tree.load(directory)
         key = (profile.name, lang, screen, new)
         self.inventory[key] = {section.split()[1].upper()
                                for section in cfg.sections()
                                if section.startswith("gcode_macro ")}
-        return cfg
+        return tree, cfg, directory
 
 
 class MatrixCase(unittest.TestCase):
@@ -469,8 +517,8 @@ class MatrixCase(unittest.TestCase):
 
     def macros(self):
         # Каждый тест получает независимое состояние и копию конфига.
-        cfg = self.context.config(self.profile, self.lang, self.screen, self.new)
-        m = Macros(deepcopy(cfg), self.profile, self.lang, self.new)
+        _, cfg, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
+        m = Macros(deepcopy(cfg), self.profile, self.lang, self.new, directory)
         m.variables.update(self.save_variables)
         key = (self.profile.name, self.lang, self.screen, self.new)
         m.host.rendered = self.context.rendered.setdefault(key, set())
