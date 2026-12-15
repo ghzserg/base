@@ -49,7 +49,7 @@ runs:
       with:
         repository: ghzserg/z_c5pro
         # Временно: проверка исправления из z_c5pro#24 до слияния.
-        ref: 6390c8f87510bd0564ba0974276a5f41559c8582
+        ref: 1d6d752137b33040999c626dfbb83d60df615beb
         path: .test-deps/z_c5pro
         persist-credentials: false
         sparse-checkout-cone-mode: false
