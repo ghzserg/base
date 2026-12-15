@@ -10,6 +10,8 @@ from harness import LANGS, PROFILES, MatrixContext
 from config_test import ConfigTest
 from macros_test import MacrosTest
 from start_print_test import StartPrintTest
+from start_options_test import StartOptionsTest
+from mesh_chain_test import MeshChainTest
 from heating_test import HeatingTest
 from cancel_print_test import CancelPrintTest
 from mesh_test import MeshTest
@@ -21,9 +23,11 @@ GROUPS = (
     ("config", ConfigTest),
     ("macros", MacrosTest),
     ("start_print", StartPrintTest),
+    ("start_options", StartOptionsTest),
     ("heating", HeatingTest),
     ("cancel_print", CancelPrintTest),
     ("mesh", MeshTest),
+    ("mesh_chain", MeshChainTest),
     ("kamp", KampTest),
     ("chamber", ChamberTest),
 )
@@ -46,7 +50,9 @@ def main():
             if selected and name not in selected:
                 continue
             print(f"\n=== {name} ===", flush=True)
-            suite = unittest.TestSuite(case(context, *mode) for mode in matrix)
+            suite = unittest.TestSuite(
+                case(context, *mode, scenario, variables)
+                for mode in matrix for scenario, variables in case.SCENARIOS)
             result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
             errors = len(result.errors)
             failures = len(result.failures)
@@ -56,6 +62,14 @@ def main():
                 "SKIP" if result.wasSuccessful() else "FAIL")
             failed |= not result.wasSuccessful()
             rows.append((name, status, passed, failures, errors, skipped))
+        # Учёт по каждому сочетанию, а не только объединение имён макросов.
+        coverage = {}
+        for key, names in context.inventory.items():
+            for macro in names:
+                counts = coverage.setdefault(macro, [0, 0, 0])
+                counts[0] += 1
+                counts[1] += macro in context.rendered.get(key, set())
+                counts[2] += macro in context.chained.get(key, set())
     print("\n=== Итог регрессионных тестов ===", flush=True)
     table = ["| Группа | Статус | PASS | FAIL | ERROR | SKIP |",
              "|---|---|---:|---:|---:|---:|"]
@@ -66,6 +80,17 @@ def main():
                  + " | ".join(str(sum(row[i] for row in rows)) for i in range(2, 6))
                  + " |")
     report = "\n".join(table) + "\n"
+    if coverage:
+        missing = [name for name, (_, rendered, chained) in sorted(coverage.items())
+                   if not rendered and not chained]
+        report += (f"\n## Покрытие макросов (инвентаризация, не критерий PASS)\n\n"
+                   f"Сочетаний с загруженным конфигом: {len(context.inventory)}/{len(matrix)}. "
+                   f"Имен макросов: {len(coverage)}; ни разу не выполнено: {len(missing)}.\n\n"
+                   "| Макрос | Определён | Отдельный рендер | В цепочке |\n"
+                   "|---|---:|---:|---:|\n")
+        for name, counts in sorted(coverage.items()):
+            report += "| `" + name + "` | " + " | ".join(map(str, counts)) + " |\n"
+        report += "\nЧисла — количество сочетаний, а не покрытие ветвей.\n"
     print(report, flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

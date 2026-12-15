@@ -1,4 +1,5 @@
 """Общий стенд регрессионных тестов Z-Mod."""
+import ast
 import configparser
 import importlib.util
 import os
@@ -56,6 +57,9 @@ class KlipperHost:
         self.status = {}
         self.objects = {}
         self.scripts = []
+        self.rendered = set()
+        self.chained = set()
+        self.trace = []
         self.command_error = self.gcode.CommandError
         self.config_error = configparser.Error
         self.dispatch = SimpleNamespace(
@@ -70,7 +74,8 @@ class KlipperHost:
         )
         self.objects["gcode"] = self.dispatch
         self.reactor = SimpleNamespace(monotonic=lambda: 0.,
-                                       assert_no_pause=nullcontext)
+                                       assert_no_pause=nullcontext,
+                                       mutex=nullcontext)
 
     def lookup_object(self, name, default=None):
         if name in self.objects:
@@ -87,6 +92,12 @@ class KlipperHost:
         return self.reactor
 
     def register_event_handler(self, *args):
+        pass
+
+    def get_start_args(self):
+        return {}
+
+    def send_event(self, *args):
         pass
 
     def load_object(self, config, name):
@@ -140,7 +151,60 @@ class KlipperHost:
         macro.cmd(command)
         if len(self.scripts) != 1:
             raise AssertionError(f"{name}: ожидался один результат макроса")
+        self.rendered.add(name.upper())
         return self.scripts[0]
+
+    def execute(self, script, external=(), boundaries=()):
+        # Реальный разбор G-code; неизвестные команды запрещены.
+        # Аппаратные команды и явно выбранные границы сценария только записываются.
+        dispatch = self.gcode.GCodeDispatch(self)
+        dispatch.gcode_handlers = {}
+        macros = {obj.alias: obj for name, obj in self.objects.items()
+                  if name.startswith("gcode_macro ")}
+        self.trace = []
+
+        def command(gcmd):
+            name = gcmd.get_command()
+            line = gcmd.get_commandline()
+            if name in boundaries:
+                self.trace.append(("boundary", name, line))
+            elif name == "SET_GCODE_VARIABLE":
+                dispatch._get_extended_params(gcmd)
+                self.trace.append(("variable", name, line))
+                self.set_variable(gcmd.get("MACRO"), gcmd.get("VARIABLE"),
+                                  gcmd.get("VALUE"))
+            elif name == "SAVE_VARIABLE":
+                dispatch._get_extended_params(gcmd)
+                self.trace.append(("save", name, line))
+                try:
+                    value = ast.literal_eval(gcmd.get("VALUE"))
+                except (ValueError, SyntaxError) as exc:
+                    raise gcmd.error(str(exc))
+                self.status["save_variables"]["variables"][gcmd.get("VARIABLE")] = value
+            elif name in macros:
+                if not dispatch.is_traditional_gcode(name):
+                    dispatch._get_extended_params(gcmd)
+                self.trace.append(("macro", name, line))
+                macros[name].cmd(gcmd)
+                self.chained.add(name)
+            elif name in external:
+                self.trace.append(("external", name, line))
+            else:
+                raise gcmd.error("Неизвестная команда стенда: " + line)
+
+        def run_script(commands):
+            commands = [line for line in commands.splitlines()
+                        if line.strip() and not line.lstrip().startswith(("#", ";"))]
+            dispatch._process_commands(commands, need_ack=False)
+
+        dispatch.cmd_default = command
+        previous = self.dispatch.run_script_from_command
+        self.dispatch.run_script_from_command = run_script
+        try:
+            run_script(script)
+        finally:
+            self.dispatch.run_script_from_command = previous
+        return self.trace
 
 
 @dataclass(frozen=True)
@@ -350,6 +414,9 @@ class Macros:
 class MatrixContext:
     def __init__(self, work):
         self.work = work
+        self.inventory = {}
+        self.rendered = {}
+        self.chained = {}
         for repo in REPOS:
             path = DEPS / repo
             if not (path / ".shell/fix_config.sh").is_file():
@@ -372,12 +439,22 @@ class MatrixContext:
         root = Path(tempfile.mkdtemp(dir=self.work))
         tree = ConfigTree(root, profile, lang, self.generated)
         tree.set_mode(screen, new, profile.motion)
-        return tree.load(new)
+        cfg = tree.load(new)
+        key = (profile.name, lang, screen, new)
+        self.inventory[key] = {section.split()[1].upper()
+                               for section in cfg.sections()
+                               if section.startswith("gcode_macro ")}
+        return cfg
 
 
 class MatrixCase(unittest.TestCase):
-    def __init__(self, context, profile, lang, screen, new):
+    SCENARIOS = (("default", {}),)
+
+    def __init__(self, context, profile, lang, screen, new,
+                 scenario="default", save_variables=None):
         super().__init__()
+        self.scenario = scenario
+        self.save_variables = dict(save_variables or {})
         self.context = context
         self.profile = profile
         self.lang = lang
@@ -387,9 +464,15 @@ class MatrixCase(unittest.TestCase):
     def __str__(self):
         return (f"{self.profile.name}/{self.lang}/"
                 f"{'native' if self.screen else 'off'}/"
-                f"{'new' if self.new else 'stock'}")
+                f"{'new' if self.new else 'stock'}/{self.scenario}"
+                f" {self.save_variables!r}")
 
     def macros(self):
         # Каждый тест получает независимое состояние и копию конфига.
         cfg = self.context.config(self.profile, self.lang, self.screen, self.new)
-        return Macros(deepcopy(cfg), self.profile, self.lang, self.new)
+        m = Macros(deepcopy(cfg), self.profile, self.lang, self.new)
+        m.variables.update(self.save_variables)
+        key = (self.profile.name, self.lang, self.screen, self.new)
+        m.host.rendered = self.context.rendered.setdefault(key, set())
+        m.host.chained = self.context.chained.setdefault(key, set())
+        return m
