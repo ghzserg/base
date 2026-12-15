@@ -24,6 +24,7 @@ from mesh_test import MeshTest
 from kamp_test import KampTest
 from chamber_test import ChamberTest
 from execution_test import ExecutionTest
+from excluded_fans_test import ExcludedFansTest
 from startup_test import StartupTest
 from service_test import ServiceTest
 from display_test import DisplayTest
@@ -54,6 +55,7 @@ GROUPS = (
     ("kamp", KampTest),
     ("chamber", ChamberTest),
     ("execution", ExecutionTest),
+    ("excluded_fans", ExcludedFansTest),
     ("service", ServiceTest),
     ("display", DisplayTest),
     ("maintenance", MaintenanceTest),
