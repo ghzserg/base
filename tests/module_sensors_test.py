@@ -179,6 +179,7 @@ class ModuleSensorsTest(MatrixCase):
     def check_ifs_temperature(self, m, clock, pause, package, work):
         host = m.host
         dispatch = host.dispatch
+        host.objects["zmod_color"] = SimpleNamespace(get_display=lambda: False)
         module = importlib.import_module(package + ".zmod_ifs")
         config_file = work / "Adventurer5M.json"
         config_file.write_text('{"general": {}, "FFMInfo": {"channel": 1, "ffmType1": "PLA"}}')

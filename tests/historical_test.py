@@ -36,7 +36,7 @@ class Mutation:
 MUTATIONS = (
     Mutation("ifs_early_parking_missing", "zmod#895 / эксперимент", "ifs_early_parking",
              "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
-             "_MOVE_TO_CUT_PREPARE_POSITION", "# _MOVE_TO_CUT_PREPARE_POSITION",
+             "_MOVE_TO_CUT_PREPARE_POSITION", "",
              "ifs.early_order"),
     Mutation("ifs_early_parking_without_clearance", "zmod#895 / эксперимент", "ifs_early_parking",
              "AD5X", False, "gcode_macro _A_CHANGE_FILAMENT",
