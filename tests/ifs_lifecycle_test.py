@@ -234,7 +234,7 @@ class IfsLifecycleTest(MatrixCase):
             # Не заменяем зарегистрированные команды IFS или макросы.
             # Системные службы и MCU остаются аппаратными границами.
             for name in ("RUN_SHELL_COMMAND", "ZCONTROL_AUTO", "ZCONTROL_Z", "LOAD_CELL_TARE",
-                         "SET_SKEW", "SET_INPUT_SHAPER", "TURN_OFF_HEATERS", "M107",
+                         "_LOAD_CELL_TARE", "SET_SKEW", "SET_INPUT_SHAPER", "TURN_OFF_HEATERS", "M107",
                          "QUERY_PROBE", "RESET_FILAMENT_SENSOR", "SET_PIN", "SET_LED"):
                 if name not in dispatch.ready_gcode_handlers:
                     dispatch.register_command(name, hardware)
@@ -279,6 +279,9 @@ class IfsLifecycleTest(MatrixCase):
                 settings.update({section.lower(): settings.get(section.lower(), {})
                                  for section in cfg.sections() if section.startswith("gcode_macro ")})
                 host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+                p["mcu"] = {"mcu_version": "test"}
+                client = p["gcode_macro _CLIENT_VARIABLE"]
+                model.status["axis_maximum"] = SimpleNamespace(x=client["max_x"], y=client["max_y"], z=220.)
                 p["extruder"].update(target=0., temperature=25., can_extrude=False)
                 p["heater_bed"].update(target=0., temperature=25.)
             pause = load_module(directory, "extras/pause_resume.py").load_config(
@@ -333,7 +336,7 @@ class IfsLifecycleTest(MatrixCase):
             host.execute("M23 full_print.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\n"
                          "SDCARD_ENABLE_FFM ENABLE=1\nM24")
             clock.advance(clock.now)
-            self.assertEqual(stats.state, "paused")
+            self.assertEqual(stats.state, "paused", (stats.error_message, responses[-12:]))
             self.assertTrue(pause.is_paused)
             self.assertEqual([mark[0] for mark in marks], [1, 2])
             self.assertEqual(sd.file_position, len((start + header + change + middle).encode("utf-8")))

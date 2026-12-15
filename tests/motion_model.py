@@ -27,6 +27,7 @@ class MotionModel:
         return list(self.position)
 
     def get_status(self, eventtime):
+        self.status["position"] = self.host.dispatch.Coord(*self.position)
         return self.status
 
     def move(self, position, speed):

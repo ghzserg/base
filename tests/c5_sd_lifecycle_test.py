@@ -13,7 +13,7 @@ from unittest.mock import patch
 from dock_motion_model import DockMotionModel
 from harness import DEPS, MatrixCase, load_module
 from historical_test import ContractViolation, Mutation, mutate_config, mutate_source
-from printer_boot import PrinterClock
+from printer_boot import PrinterClock, load_persistent_state, seed_variables
 from sd_source import load_virtual_sd, virtual_sd_source
 
 
@@ -36,7 +36,10 @@ C5_SD_MUTATIONS = (
 
 class C5SdLifecycleTest(MatrixCase):
     SCENARIOS = (("success", {}), ("grab_failure", {}),
-                 ("cancel_after_failure", {}), ("grab_failure_object", {}))
+                 ("cancel_after_failure", {}), ("grab_failure_object", {}),
+                 ("full_print", {"disable_priming": 1, "mesh_test": 0,
+                                 "force_md5": 0, "clear": "_CLEAR1",
+                                 "remove_filament": 0}))
 
     def runTest(self, mutation=None):
         if self.profile.repo != "z_c5pro" or self.screen:
@@ -80,6 +83,7 @@ class C5SdLifecycleTest(MatrixCase):
     def check_lifecycle(self, m, tree, directory, module, work, mutation):
         host, cfg, p = m.host, m.config, m.printer
         dispatch = host.dispatch
+        full_print = self.scenario == "full_print"
         clock = PrinterClock()
         clock.bind(host.reactor)
         docks = [(290., y) for y in (40., 100., 160., 220.)]
@@ -144,6 +148,16 @@ class C5SdLifecycleTest(MatrixCase):
         sd = load_virtual_sd(source, tree, self.context.work).load_config(
             host.section(cfg, "virtual_sdcard"))
         host.objects["virtual_sdcard"] = sd
+        if full_print:
+            variables = work / "variables.cfg"
+            seed_variables(tree, variables, self.save_variables)
+            load_persistent_state(m, tree, directory, variables, self.new)
+            host.objects["zmod"]._handle_ready()
+            settings["virtual_sdcard"] = {"path": str(work) + "/"}
+            settings.update({section.lower(): settings.get(section.lower(), {})
+                             for section in cfg.sections() if section.startswith("gcode_macro ")})
+            host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+            p["mcu"] = {"mcu_version": "test"}
         # VirtualSD временно завершает активный объект перед сменой головы.
         # Используем реальный модуль установленного Klipper, включая reset_file.
         exclude = load_module(directory, "extras/exclude_object.py").load_config(
@@ -157,6 +171,7 @@ class C5SdLifecycleTest(MatrixCase):
         dispatch.get_mutex().test = lambda: False
 
         marks, responses, counts = [], [], []
+        heat_marks = []
         motor_pins = {}
         release_endstops = []
         heaters = ["heater_bed", "extruder", "extruder1", "extruder2", "extruder3"]
@@ -207,7 +222,7 @@ class C5SdLifecycleTest(MatrixCase):
             elif name == "TEMPERATURE_WAIT":
                 temp = p[gcmd.get("SENSOR")]["temperature"]
                 self.assertGreaterEqual(temp, gcmd.get_float("MINIMUM"))
-                self.assertLessEqual(temp, gcmd.get_float("MAXIMUM"))
+                self.assertLessEqual(temp, gcmd.get_float("MAXIMUM", float("inf")))
             elif name == "_SET_FAN_SPEED":
                 p.setdefault("fan_generic " + gcmd.get("FAN"), {})["speed"] = gcmd.get_float("SPEED")
             elif name == "TURN_OFF_HEATERS":
@@ -230,6 +245,9 @@ class C5SdLifecycleTest(MatrixCase):
                 marks.append((gcmd.get_int("ID"), tuple(move.get_status()["gcode_position"]),
                               color.get_status(clock.now)["active_tool_id"], sd.file_position,
                               exclude.get_status(clock.now)["current_object"]))
+                if full_print:
+                    self.assertEqual(stats.state, "printing")
+                    heat_marks.append(tuple(p[name]["target"] for name in heaters))
 
         for name in ("SET_PIN", "MANUAL_STEPPER",
                      "RESPOND", "M400", "M104", "M140", "SET_HEATER_TEMPERATURE",
@@ -237,7 +255,8 @@ class C5SdLifecycleTest(MatrixCase):
                      "SET_VELOCITY_LIMIT", "SET_FAN_SPEED", "SET_IDLE_TIMEOUT",
                      "UPDATE_DELAYED_GCODE", "SD_TEST_MARK", "TURN_OFF_HEATERS",
                      "SAVE_VARIABLE", "RUN_SHELL_COMMAND", "_ZMOD_CANCEL_PREPARED",
-                     "SET_SKEW", "ZCONTROL_OFF", "M106", "M107"):
+                     "SET_SKEW", "ZCONTROL_OFF", "M106", "M107",
+                     "SET_INPUT_SHAPER"):
             if name not in dispatch.ready_gcode_handlers:
                 dispatch.register_command(name, hardware)
         aliases = ("PAUSE", "RESUME", "CANCEL_PRINT", "M24", "M25",
@@ -260,17 +279,28 @@ class C5SdLifecycleTest(MatrixCase):
         host.execute("_T_IN T=0\nG90\nM83\nG1 X130 Y130 Z12 F1200\nG92 E7")
         self.assertEqual(color.get_status(clock.now)["active_tool_id"], 0)
         self.assertEqual(model.events, [("grab", 0)])
-        failed_grab = self.scenario != "success"
-        has_object = self.scenario in ("success", "grab_failure_object", "cancel_after_failure")
+        failed_grab = self.scenario not in ("success", "full_print")
+        has_object = self.scenario in ("success", "grab_failure_object", "cancel_after_failure", "full_print")
         if failed_grab:
             model.fail_grab = color.retry
         header = "SET_PRINT_STATS_INFO TOTAL_LAYER=10 CURRENT_LAYER=3\nSD_TEST_MARK ID=1\n"
         if has_object:
             header = "EXCLUDE_OBJECT_START NAME=PART\n" + header
+        if full_print:
+            # Голову T0 выбирает подготовка файла; сам START_PRINT выполняется
+            # из VirtualSD. Остальные головы нагреваются командами слайсера.
+            for heater in heaters:
+                p[heater].update(target=0., temperature=25., can_extrude=False)
+            header = ("START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\n"
+                      "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=215\n"
+                      "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=220\n"
+                      "G90\nM83\nG92 E6\nG1 X130 Y130 Z12 E1 F1200\n" + header)
         change = "T1 ; смена головы\n"
         after_change = "SD_TEST_MARK ID=2\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=3\n"
         pause_line = "" if failed_grab else "PAUSE\n"
         tail = "T1\nG1 E1 F300\nSD_TEST_MARK ID=4\nT2\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=5\n"
+        if full_print:
+            tail += "EXCLUDE_OBJECT_END NAME=PART\nEND_PRINT\n"
         file = work / "c5.gcode"
         file.write_text(header + change + after_change + pause_line + tail, encoding="utf-8")
         host.execute("M23 c5.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\nSDCARD_ENABLE_FFM ENABLE=1\nM24")
@@ -291,6 +321,7 @@ class C5SdLifecycleTest(MatrixCase):
             self.assertTrue(sd.change_filament)
         else:
             clock.advance(clock.now)
+            self.assertEqual(stats.state, "paused", (stats.error_message, responses[-12:]))
             self.assertEqual([mark[0] for mark in marks], [1, 2, 3])
             self.assertAlmostEqual(marks[1][1][2], 17.)
             self.assertEqual(marks[1][2], 1)
@@ -355,6 +386,34 @@ class C5SdLifecycleTest(MatrixCase):
         self.assertEqual(marks[3][2], 1)
         self.assertEqual(marks[-1][1][:3], (130., 130., 12.))
         self.assertEqual(marks[-1][2], 2)
+        if full_print:
+            self.assertEqual([mark[4] for mark in marks], ["PART"] * 5)
+            self.assertEqual(heat_marks[0], (60., 210., 215., 220., 0.))
+            self.assertEqual(heat_marks[3][2], 215.)
+            self.assertEqual(heat_marks[4][3], 220.)
+            self.assertAlmostEqual(marks[0][1][3], 7.)
+            self.assertAlmostEqual(marks[3][1][3], 8.)
+            self.assertAlmostEqual(marks[4][1][3], 8.)
+            self.assertEqual(stats.state, "complete", (stats.error_message, responses[-12:]))
+            self.assertIsNone(sd.current_file)
+            self.assertEqual(sd.file_position, file.stat().st_size)
+            self.assertFalse(pause.is_paused)
+            self.assertFalse(sd.change_filament)
+            self.assertIsNone(sd.toolchange_object)
+            self.assertIsNone(model.latched)
+            self.assertEqual(color.get_status(clock.now)["active_tool_id"], -1)
+            self.assertEqual(model.home, ["PRESSED"] * 4)
+            self.assertEqual(model.grab, ["RELEASED"] * 4)
+            self.assertTrue(all(p[name]["target"] == 0. for name in heaters))
+            self.assertIsNone(exclude.get_status(clock.now)["current_object"])
+            self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 2)
+            self.assertEqual(model.events, [("grab", 0), ("release", 0), ("grab", 1),
+                                            ("release", 1), ("grab", 2), ("release", 2)])
+            self.assertEqual(host.objects["gcode_macro _B_CHANGE_FILAMENT"].variables["t"], -1)
+            self.assertIn("_START_PRINT", host.chained)
+            self.assertIn("END_PRINT", host.chained)
+            self.assertIn("_COMMON_END_PRINT", host.chained)
+            return
         if self.scenario == "success":
             self.assertEqual([mark[4] for mark in marks], ["PART"] * 5)
         self.assertEqual(color.get_status(clock.now)["active_tool_id"], 2)
