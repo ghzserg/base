@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[1]
 DEPS = Path(os.environ.get("ZMOD_TEST_DEPS", BASE / ".test-deps")).resolve()
-LANGS = tuple(os.environ.get("ZMOD_TEST_LANGS", "en,ru").split(","))
+LANGS = tuple(os.environ.get("ZMOD_TEST_LANGS", "en").split(","))
 GENERATOR_PYTHON = os.environ.get("ZMOD_GENERATOR_PYTHON", "python3.12")
 FAMILIES = {"z_ff5m": "ff5m", "z_ad5x": "ad5x", "z_c5pro": "c5pro"}
 STOCK = {

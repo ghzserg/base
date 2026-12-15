@@ -24,6 +24,19 @@ from mesh_test import MeshTest
 from kamp_test import KampTest
 from chamber_test import ChamberTest
 from execution_test import ExecutionTest
+from service_test import ServiceTest
+from display_test import DisplayTest
+from maintenance_test import MaintenanceTest
+from mesh_calibration_test import MeshCalibrationTest
+from md5_test import Md5Test
+from movement_test import MovementTest
+from filament_test import FilamentTest
+from restore_test import RestoreTest
+from resonance_test import ResonanceTest
+from print_entry_test import PrintEntryTest
+from historical_test import HistoricalTest
+from module_color_test import ModuleColorTest
+from localization_test import LANGUAGES, TranslationTest, RussianMessagesTest, RussianColorTest
 
 
 GROUPS = (
@@ -38,6 +51,21 @@ GROUPS = (
     ("kamp", KampTest),
     ("chamber", ChamberTest),
     ("execution", ExecutionTest),
+    ("service", ServiceTest),
+    ("display", DisplayTest),
+    ("maintenance", MaintenanceTest),
+    ("mesh_calibration", MeshCalibrationTest),
+    ("md5", Md5Test),
+    ("movement", MovementTest),
+    ("filament", FilamentTest),
+    ("restore", RestoreTest),
+    ("resonance", ResonanceTest),
+    ("print_entry", PrintEntryTest),
+    ("historical", HistoricalTest),
+    ("module_color", ModuleColorTest),
+    ("translations", TranslationTest),
+    ("russian_messages", RussianMessagesTest),
+    ("russian_color", RussianColorTest),
 )
 
 
@@ -91,6 +119,16 @@ def run_cases(tests, observe):
         stream=sys.stdout, verbosity=2, resultclass=Result).run(unittest.TestSuite(tests))
 
 
+def group_modes(name, matrix):
+    # Перевод не является независимым параметром аппаратного поведения.
+    if name == "translations":
+        return [(PROFILES[0], lang, False, True) for lang in LANGUAGES]
+    if name in ("russian_messages", "russian_color"):
+        profiles = ("AD5M-switch", "AD5X", "C5-Pro") if name == "russian_messages" else ("AD5X", "C5-Pro")
+        return [(profile, "ru", False, False) for profile in PROFILES if profile.name in profiles]
+    return matrix
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
@@ -104,9 +142,10 @@ def main():
     unknown = selected - {name for name, _ in GROUPS}
     if unknown:
         parser.error("Неизвестные группы: " + ", ".join(sorted(unknown)))
-    if args.write_matrix and (not args.full or selected or set(LANGS) != {"en", "ru"}
-                              or len(LANGS) != 2):
-        parser.error("Запись матрицы разрешена только после полного FULL на EN/RU")
+    if not LANGS or not set(LANGS) <= {"en", "ru"} or len(set(LANGS)) != len(LANGS):
+        parser.error("ZMOD_TEST_LANGS: только en, ru без повторов")
+    if args.write_matrix and (not args.full or selected or LANGS != ("en",)):
+        parser.error("Запись матрицы разрешена только после полного FULL на EN и всех языковых проверок")
     matrix = list(itertools.product(PROFILES, LANGS, (True, False), (False, True)))
     if not matrix:
         raise RuntimeError("Пустая матрица")
@@ -124,7 +163,7 @@ def main():
                 continue
             print(f"\n=== {name} ===", flush=True)
             tests = [case(context, *mode, scenario, variables)
-                     for mode in matrix for scenario, variables in case.SCENARIOS]
+                     for mode in group_modes(name, matrix) for scenario, variables in case.SCENARIOS]
             fingerprint = group_key(common, case)
             observe = name in REDUCIBLE
             chosen, omitted = plan(tests, stored.get(name, {}), fingerprint) if observe else (tests, {})
@@ -156,7 +195,9 @@ def main():
                 print(f"{name}: выполнено {len(tests)}, потенциальный FAST {len(buckets)}", flush=True)
         # Учёт по каждому сочетанию, а не только объединение имён макросов.
         coverage = {}
-        for key, names in context.inventory.items():
+        functional_keys = {(profile.name, lang, screen, new) for profile, lang, screen, new in matrix}
+        inventory = {key: names for key, names in context.inventory.items() if key in functional_keys}
+        for key, names in inventory.items():
             for macro in names:
                 counts = coverage.setdefault(macro, [0, 0, 0, 0])
                 counts[0] += 1
@@ -180,7 +221,7 @@ def main():
         complete = sum(counts[0] == counts[3] for counts in coverage.values())
         partial = len(coverage) - len(missing) - complete
         report += (f"\n## Покрытие макросов (инвентаризация, не критерий PASS)\n\n"
-                   f"Сочетаний с загруженным конфигом: {len(context.inventory)}/{len(matrix)}. "
+                   f"Сочетаний с загруженным конфигом: {len(inventory)}/{len(matrix)}. "
                    f"Имен макросов: {len(coverage)}; ни разу не выполнено: {len(missing)}. "
                    f"Во всех применимых сочетаниях: {complete}; частично: {partial}.\n\n"
                    "| Макрос | Определён | Отдельный рендер | В цепочке | Охвачено сочетаний |\n"

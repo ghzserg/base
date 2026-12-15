@@ -122,7 +122,7 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
-    - run: python -m pip install 'Jinja2==3.1.6' 'requests>=2.31,<3'
+    - run: python -m pip install 'Jinja2==3.1.6' 'requests>=2.31,<3' 'pyserial==3.5'
       shell: bash
     - run: sudo apt-get install -y bubblewrap
       shell: bash

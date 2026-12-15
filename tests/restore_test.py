@@ -1,0 +1,41 @@
+"""Восстановление печати: проверка диалогов, блокировки и карты."""
+from harness import MatrixCase
+
+
+class RestoreTest(MatrixCase):
+    def runTest(self):
+        m = self.macros()
+        p = m.printer
+        p["print_stats"].update(filename="test.gcode", message="test error")
+        p["display_status"] = {"progress": 0.4}
+        for state in ("printing", "paused", "standby", "complete", "error"):
+            p["print_stats"]["state"] = state
+            for test in (0, 1):
+                commands = m.render("ZRESTORE", TEST=test)
+                shell = [c for c in commands if c.startswith("RUN_SHELL_COMMAND")]
+                if state in ("printing", "paused"):
+                    self.assertEqual(shell, [])
+                else:
+                    self.assertEqual(shell, ['RUN_SHELL_COMMAND CMD=zrestore PARAMS="test"'
+                                             if test else "RUN_SHELL_COMMAND CMD=zrestore"])
+        self.assertIn('RUN_SHELL_COMMAND CMD=rm PARAMS="/opt/config/mod_data/klipper_data.json"',
+                      m.render("ZRESTORE", TEST=2))
+        dialog = m.render("_ZRESTORE")
+        for command in ("_ZRESTORE_OK", "_ZRESTORE_DEL", "_ZRESTORE_CANCEL"):
+            self.assertTrue(any("|" + command in c for c in dialog))
+        self.assertEqual(m.render("_ZRESTORE_OK")[-1], "ZRESTORE")
+        self.assertEqual(m.render("_ZRESTORE_DEL")[-1], "ZRESTORE TEST=2")
+        self.assertEqual(m.render("_ZRESTORE_CANCEL"),
+                         ['RESPOND TYPE=command MSG="action:prompt_end"'])
+        p["bed_mesh"]["profiles"] = {"auto": {}, "saved": {}}
+        for mesh in ("saved", "missing"):
+            commands = m.render("_ZRESTORE_MESH_LOAD", MESH=mesh)
+            self.assertEqual(commands[:2], ["BED_MESH_CLEAR FROM=_ZRESTORE_MESH_LOAD", "M400"])
+            self.assertEqual(f"BED_MESH_PROFILE LOAD={mesh} FROM=_ZRESTORE_MESH_LOAD" in commands,
+                             mesh == "saved")
+            self.assertEqual(commands[-1], f"_ZRESTORE_MESH_TEST MESH={mesh}")
+        p["bed_mesh"]["profile_name"] = "saved"
+        self.assertEqual(m.render("_ZRESTORE_MESH_TEST", MESH="saved"), [])
+        profile = "MESH_DATA" if self.screen else "auto"
+        self.assertEqual(m.render("_ZRESTORE_MESH_TEST", MESH="missing")[-1],
+                         f"BED_MESH_PROFILE LOAD={profile} FROM=_ZRESTORE_MESH_TEST")
