@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import BASE, DEPS, GENERATOR_PYTHON, LANGS, PROFILES, MatrixContext
+from harness import BASE, DEPS, GENERATOR_PYTHON, LANGS, PROFILES, MatrixContext, klipper_dir
 from regression_matrix import (REDUCIBLE, Observation, build_groups, case_id,
                                group_key, plan, read_matrix, resolve, source_key, write_matrix)
 from config_test import ConfigTest
@@ -24,6 +24,10 @@ from mesh_test import MeshTest
 from kamp_test import KampTest
 from chamber_test import ChamberTest
 from execution_test import ExecutionTest
+from excluded_fans_test import ExcludedFansTest
+from move_queue_test import MoveQueueTest
+from stepper_timing_test import StepperTimingTest
+from startup_test import StartupTest
 from service_test import ServiceTest
 from display_test import DisplayTest
 from maintenance_test import MaintenanceTest
@@ -34,14 +38,16 @@ from filament_test import FilamentTest
 from restore_test import RestoreTest
 from resonance_test import ResonanceTest
 from print_entry_test import PrintEntryTest
-from historical_test import HistoricalTest
+from historical_test import ContractViolation, HistoricalTest
 from module_color_test import ModuleColorTest
+from module_sensors_test import ModuleSensorsTest
 from localization_test import LANGUAGES, TranslationTest, RussianMessagesTest, RussianColorTest
 
 
 GROUPS = (
     ("config", ConfigTest),
     ("macros", MacrosTest),
+    ("startup", StartupTest),
     ("start_print", StartPrintTest),
     ("start_options", StartOptionsTest),
     ("heating", HeatingTest),
@@ -51,6 +57,9 @@ GROUPS = (
     ("kamp", KampTest),
     ("chamber", ChamberTest),
     ("execution", ExecutionTest),
+    ("excluded_fans", ExcludedFansTest),
+    ("move_queue", MoveQueueTest),
+    ("stepper_timing", StepperTimingTest),
     ("service", ServiceTest),
     ("display", DisplayTest),
     ("maintenance", MaintenanceTest),
@@ -63,6 +72,7 @@ GROUPS = (
     ("print_entry", PrintEntryTest),
     ("historical", HistoricalTest),
     ("module_color", ModuleColorTest),
+    ("module_sensors", ModuleSensorsTest),
     ("translations", TranslationTest),
     ("russian_messages", RussianMessagesTest),
     ("russian_color", RussianColorTest),
@@ -92,6 +102,15 @@ class RegressionResult(unittest.TextTestResult):
         self.log_handler.close()
         super().stopTest(test)
 
+    def addFailure(self, test, err):
+        error = err[1]
+        if (isinstance(error, ContractViolation) and not self.log_output.getvalue()
+                and error.code == getattr(test, "expected_contract", None)):
+            self.addExpectedFailure(test, err)
+            self.stream.writeln(f"XFAIL {error.code}: {test}: {error}")
+            return
+        super().addFailure(test, err)
+
     def addSuccess(self, test):
         # Неожиданные сообщения не должны скрываться за зелёным статусом.
         if self.log_output.getvalue():
@@ -99,6 +118,10 @@ class RegressionResult(unittest.TextTestResult):
                 test.fail("Неожиданные сообщения Klipper:\n" + self.log_output.getvalue())
             except AssertionError:
                 self.addFailure(test, sys.exc_info())
+            return
+        if getattr(test, "expected_contract", None):
+            self.addUnexpectedSuccess(test)
+            self.stream.writeln(f"XPASS {test.expected_contract}: {test}")
             return
         key = (test.profile.name, test.lang, test.screen, test.new)
         test.context.rendered.setdefault(key, set()).update(test.rendered)
@@ -121,6 +144,13 @@ def run_cases(tests, observe):
 
 def group_modes(name, matrix):
     # Перевод не является независимым параметром аппаратного поведения.
+    if name == "move_queue":
+        # C-планировщик одинаков для экрана, языка и профилей одного исходника.
+        unique = {}
+        for profile, lang, screen, new in matrix:
+            if not screen:
+                unique.setdefault(klipper_dir(profile, new), (profile, lang, screen, new))
+        return list(unique.values())
     if name == "translations":
         return [(PROFILES[0], lang, False, True) for lang in LANGUAGES]
     if name in ("russian_messages", "russian_color"):
@@ -179,17 +209,26 @@ def main():
                 print(f"{name}: изменился отпечаток представителя — проверка остальных сочетаний",
                       flush=True)
                 results.append(run_cases(remaining, observe))
-            errors = sum(len(item.errors) for item in results)
-            failures = sum(len(item.failures) for item in results)
-            skipped = sum(len(item.skipped) for item in results)
-            passed = sum(item.testsRun for item in results) - errors - failures - skipped
+            # subTest хранит отдельные записи для одного родительского случая.
+            error_cases = {id(getattr(test, "test_case", test))
+                           for item in results for test, _ in item.errors}
+            failed_cases = {id(getattr(test, "test_case", test))
+                            for item in results for test, _ in item.failures} - error_cases
+            skipped_cases = {id(getattr(test, "test_case", test))
+                             for item in results for test, _ in item.skipped}
+            skipped_cases -= error_cases | failed_cases
+            errors, failures, skipped = map(len, (error_cases, failed_cases, skipped_cases))
+            xfail = sum(len(item.expectedFailures) for item in results)
+            xpass = sum(len(item.unexpectedSuccesses) for item in results)
+            passed = sum(item.testsRun for item in results) - errors - failures - skipped - xfail - xpass
             successful = all(item.wasSuccessful() for item in results)
-            status = "PASS" if successful and passed else ("SKIP" if successful else "FAIL")
+            status = ("FAIL" if not successful else "PASS" if passed else
+                      "XFAIL" if xfail else "SKIP")
             failed |= not successful
-            if passed + errors + failures + skipped + equivalent != len(tests):
+            if passed + errors + failures + skipped + equivalent + xfail + xpass != len(tests):
                 raise AssertionError(f"Неполный учёт сценариев: {name}")
-            rows.append((name, status, passed, failures, errors, skipped, equivalent))
-            if observe and successful and not omitted:
+            rows.append((name, status, passed, failures, errors, skipped, equivalent, xfail, xpass))
+            if observe and successful and not omitted and not xfail:
                 buckets = build_groups(tests, result.signatures)
                 learned[name] = {"fingerprint": fingerprint, "buckets": buckets}
                 print(f"{name}: выполнено {len(tests)}, потенциальный FAST {len(buckets)}", flush=True)
@@ -207,13 +246,13 @@ def main():
                 counts[2] += chained
                 counts[3] += rendered or chained
     print("\n=== Итог регрессионных тестов ===", flush=True)
-    table = ["| Группа | Статус | PASS | FAIL | ERROR | SKIP | EQUIVALENT |",
-             "|---|---|---:|---:|---:|---:|---:|"]
+    table = ["| Группа | Статус | PASS | FAIL | ERROR | SKIP | EQUIVALENT | XFAIL | XPASS |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
     for row in rows:
         table.append("| " + " | ".join(map(str, row)) + " |")
     table.append("| **Всего** | " + ("FAIL" if failed else (
-        "PASS" if any(row[2] for row in rows) else "SKIP")) + " | "
-                 + " | ".join(str(sum(row[i] for row in rows)) for i in range(2, 7))
+        "PASS" if any(row[2] for row in rows) else "XFAIL" if any(row[7] for row in rows) else "SKIP")) + " | "
+                 + " | ".join(str(sum(row[i] for row in rows)) for i in range(2, 9))
                  + " |")
     report = "\n".join(table) + "\n"
     if coverage:

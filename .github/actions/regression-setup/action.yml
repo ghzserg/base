@@ -97,11 +97,22 @@ runs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: |
+          /klippy/chelper/
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
+          /klippy/extras/delayed_gcode.py
+          /klippy/extras/virtual_sdcard.py
+          /klippy/extras/print_stats.py
+          /klippy/extras/filament_switch_sensor.py
+          /klippy/toolhead.py
+          /klippy/extras/exclude_object.py
+          /klippy/extras/fan.py
+          /klippy/extras/fan_generic.py
+          /klippy/extras/pulse_counter.py
+          /klippy/extras/output_pin.py
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5
@@ -110,11 +121,22 @@ runs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: |
+          /klippy/chelper/
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
+          /klippy/extras/delayed_gcode.py
+          /klippy/extras/virtual_sdcard.py
+          /klippy/extras/print_stats.py
+          /klippy/extras/filament_switch_sensor.py
+          /klippy/toolhead.py
+          /klippy/extras/exclude_object.py
+          /klippy/extras/fan.py
+          /klippy/extras/fan_generic.py
+          /klippy/extras/pulse_counter.py
+          /klippy/extras/output_pin.py
     - uses: actions/setup-python@v5
       id: generator-python
       with:

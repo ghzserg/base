@@ -1,9 +1,7 @@
 """Вложенные макросы и переходы состояния через диспетчер Klipper."""
-import configparser
 import importlib
 import json
 import logging
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -11,25 +9,29 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from harness import DEPS, MatrixCase, load_module
+from historical_test import ContractViolation, mutate_source
+from printer_boot import boot_printer, load_persistent_state, seed_variables
 
 
 class ExecutionTest(MatrixCase):
-    def runTest(self):
+    SCENARIOS = (("default", {}), ("sd_lifecycle", {"disable_priming": 1, "mesh_test": 0,
+                                                  "clear": "_CLEAR1", "force_md5": 0}),
+                 ("sd_ifs", {"use_trash_on_print": 2}))
+
+    def runTest(self, mutation=None):
+        if self.scenario == "sd_lifecycle" and (self.profile.repo != "z_ff5m" or self.screen):
+            self.skipTest("Цикл чтения SD проверяется на AD5M/Pro без родного экрана")
+        if self.scenario == "sd_ifs" and (self.profile.repo != "z_ad5x" or self.screen or self.new):
+            self.skipTest("Перехват T-команд в VirtualSD проверяется на родном Klipper AD5X без экрана")
         tree, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
         m = self.macros()
         cfg, screen = m.config, self.screen
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             variables_file = Path(path) / "variables.cfg"
-            shutil.copy2(tree.data / "variables.cfg", variables_file)
-            variables = configparser.ConfigParser(interpolation=None)
-            variables.read(variables_file)
-            for name, value in self.save_variables.items():
-                variables.set("Variables", name, repr(value))
-            with variables_file.open("w") as output:
-                variables.write(output)
-            self.check_execution(m, cfg, tree, directory, screen, variables_file)
+            seed_variables(tree, variables_file, self.save_variables)
+            self.check_execution(m, cfg, tree, directory, screen, variables_file, mutation)
 
-    def check_execution(self, m, cfg, tree, directory, screen, variables_file):
+    def check_execution(self, m, cfg, tree, directory, screen, variables_file, mutation):
         host = m.host
         dispatch = host.dispatch
         for section, macro in host.objects.items():
@@ -51,19 +53,12 @@ class ExecutionTest(MatrixCase):
         )
         host.objects["virtual_sdcard"] = sd
         host.objects["webhooks"] = SimpleNamespace(register_endpoint=lambda *args: None)
-        host.objects["aio_executor"] = SimpleNamespace(
-            allocate_executor=lambda _: SimpleNamespace(submit=lambda func, *args: func(*args)))
-        cfg.set("save_variables", "filename", str(variables_file))
-        save_module = load_module(directory, "extras/save_variables.py")
-        host.objects["save_variables"] = save_module.load_config(host.section(cfg, "save_variables"))
+        zmod_module = load_persistent_state(m, tree, directory, variables_file, self.new)
         pause_module = load_module(directory, "extras/pause_resume.py")
         pause = pause_module.load_config(host.section(cfg, "pause_resume"))
         host.objects["pause_resume"] = pause
-        mod_dir = (DEPS / tree.profile.repo / ".shell" if directory.is_relative_to(DEPS)
-                   else directory / "extras")
-        zmod_module = load_module(mod_dir, "zmod.py")
-        host.objects["zmod"] = zmod_module.load_config(host.section(cfg, "zmod"))
-        p["print_stats"].update(state="printing", info={"current_layer": 1})
+        mod_dir = DEPS / tree.profile.repo / ".shell" if self.new else directory / "extras"
+        p["print_stats"].update(state="standby", info={"current_layer": 1})
         p["gcode_move"].update(speed_factor=1.0, gcode_position={"x": 20., "y": 30., "z": 5., "e": 0.},
                                speed=40., homing_origin={"x": 0., "y": 0., "z": 0.},
                                absolute_coordinates=True)
@@ -82,10 +77,13 @@ class ExecutionTest(MatrixCase):
         p["mcu"] = {"mcu_version": "test"}
         p["gcode_button check_level_pin"] = {"state": "PRESSED"}
         client = p["gcode_macro _CLIENT_VARIABLE"]
-        sensor = client.get("runout_sensor", "")
-        if sensor:
-            p[sensor] = {"enabled": True, "filament_detected": True}
+        for section in cfg.sections():
+            if section.startswith(("filament_motion_sensor ", "filament_switch_sensor ",
+                                   "zmod_ifs_motion_sensor ", "zmod_ifs_switch_sensor ")):
+                name = section.replace("zmod_ifs_", "filament_", 1)
+                p[name] = {"enabled": True, "filament_detected": True}
         fail_bed_wait = False
+        marks = []
 
         def hardware(gcmd):
             name = gcmd.get_command()
@@ -95,6 +93,16 @@ class ExecutionTest(MatrixCase):
                 heaters[gcmd.get("HEATER")] = gcmd.get_float("TARGET")
             elif name == "M140":
                 heaters["heater_bed"] = gcmd.get_float("S")
+            elif name == "G1":
+                pos = p["gcode_move"]["gcode_position"]
+                for axis in ("x", "y", "z"):
+                    if axis.upper() in args:
+                        pos[axis] = float(args[axis.upper()])
+            elif name == "SD_TEST_MARK":
+                marks.append(gcmd.get_int("ID"))
+            elif name == "_CHANGE_FILAMENT" and self.scenario == "sd_ifs":
+                # Внешний IFS сообщил макросу о завершении смены.
+                dispatch.run_script_from_command("END_CHANGE_FILAMENT")
             elif name == "TURN_OFF_HEATERS":
                 heaters.update(dict.fromkeys(heaters, 0.))
             elif name == "TEMPERATURE_WAIT" and fail_bed_wait and args["SENSOR"] == "heater_bed":
@@ -109,7 +117,7 @@ class ExecutionTest(MatrixCase):
 
         # К регистратору подключаются реальные макросы и pause_resume.
         # Команды исполнительных устройств останавливаются на их границе.
-        stubs = ("RESPOND", "UPDATE_DELAYED_GCODE", "RUN_SHELL_COMMAND",
+        stubs = ("RESPOND", "RUN_SHELL_COMMAND",
                  "M400", "G1", "G90", "M82", "M83", "ZCONTROL_ON", "ZCONTROL_OFF", "ZCONTROL_Z",
                  "M140", "SET_HEATER_TEMPERATURE", "TEMPERATURE_WAIT", "TURN_OFF_HEATERS",
                  "SET_FAN_SPEED", "SET_IDLE_TIMEOUT", "SAVE_GCODE_STATE",
@@ -121,17 +129,110 @@ class ExecutionTest(MatrixCase):
                  "IFS_MOTION_ON", "IFS_SWITCH_ON", "QUERY_PROBE",
                  "FLASHFORGE_LOAD_CELL_TARE", "RESET_FILAMENT_SENSOR", "SET_PIN", "G4",
                  "_CHANGE_FILAMENT", "_T_CHANGE_FILAMENT", "SDCARD_SET_PAUSE_STATE",
-                 "SDCARD_CLEAR_REFUELLING", "M114")
+                 "SDCARD_CLEAR_REFUELLING", "M114", "SD_TEST_MARK")
+        aliases = {"PAUSE", "RESUME", "CANCEL_PRINT", "SET_FAN_SPEED", "SET_IDLE_TIMEOUT",
+                   "SAVE_GCODE_STATE", "SET_FILAMENT_SENSOR", "SET_GCODE_OFFSET"}
+        if self.scenario != "default":
+            host.objects["gcode_move"] = SimpleNamespace(get_status=lambda _: {
+                **p["gcode_move"], "position": SimpleNamespace(e=0.), "extrude_factor": 1.,
+            })
+            stats = load_module(directory, "extras/print_stats.py").load_config(
+                host.section(cfg, "printer"))
+            host.objects["print_stats"] = stats
+            cfg.set("virtual_sdcard", "path", str(variables_file.parent))
+            source = directory / "extras/virtual_sdcard.py"
+            if mutation:
+                original = source.read_text()
+                source = variables_file.with_name(source.name)
+                source.write_text(mutate_source(original, mutation))
+            sd = load_module(source.parent, source.name).load_config(host.section(cfg, "virtual_sdcard"))
+            host.objects["virtual_sdcard"] = sd
+            # В этой цепочке ввод синхронный. SD-карта проверяет занятость
+            # диспетчера перед чтением каждой строки.
+            dispatch.get_mutex().test = lambda: False
+            aliases.update(("SDCARD_PRINT_FILE", "SDCARD_RESET_FILE", "M24",
+                            "M25", "SET_PRINT_STATS_INFO"))
         for name in stubs:
             if name not in dispatch.ready_gcode_handlers:
                 dispatch.register_command(name, hardware)
-        aliases = {"PAUSE", "RESUME", "CANCEL_PRINT", "SET_FAN_SPEED", "SET_IDLE_TIMEOUT",
-                   "SAVE_GCODE_STATE", "SET_FILAMENT_SENSOR", "SET_GCODE_OFFSET"}
         for callback in host.handlers["klippy:connect"]:
             owner = callback.__self__
             if owner is pause or getattr(owner, "alias", None) in aliases:
                 callback()
-        host.send_event("klippy:ready")
+        duration = (1. if screen else 4.) if self.profile.repo == "z_c5pro" else 10.
+        clock, timers = boot_printer(m, directory, variables_file.with_name("native.json"),
+                                    zmod_module, hardware, duration)
+        if self.scenario == "sd_ifs":
+            file = variables_file.with_name("ifs.gcode")
+            prefix = "T1 ; смена прутка\nSD_TEST_MARK ID=1\nPAUSE\n"
+            file.write_text(prefix + "SD_TEST_MARK ID=2\nEND_PRINT\n", encoding="utf-8")
+            dispatch.run_script("M23 ifs.gcode\nSDCARD_ENABLE_FFM ENABLE=1\nM24")
+            clock.advance(clock.now)
+            self.assertEqual(stats.state, "paused")
+            self.assertEqual(marks, [1])
+            expected = len(prefix.encode("utf-8"))
+            if sd.file_position != expected:
+                raise ContractViolation("sd.ifs_offset",
+                                        f"Смещение после смены и паузы: {sd.file_position}, ожидается {expected}")
+            self.assertEqual(sd.get_status(clock.now)["channel"], 1)
+            self.assertFalse(sd.change_filament)
+            dispatch.run_script("RESUME")
+            clock.advance(clock.now)
+            self.assertEqual(marks, [1, 2])
+            self.assertEqual(stats.state, "complete")
+            self.assertIsNone(sd.current_file)
+            self.assertEqual(sd.file_position, file.stat().st_size)
+            self.assertFalse(pause.is_paused)
+            self.assertEqual(set(heaters.values()), {0.})
+            self.assertEqual(sum(name == "_CHANGE_FILAMENT" for name, _, _ in calls), 1)
+            return
+        if self.scenario == "sd_lifecycle":
+            self.assertEqual(stats.state, "standby")
+            self.assertEqual(host.objects["save_variables"].allVariables["clear"], "_CLEAR1")
+            p["toolhead"]["homed_axes"] = "xyz"
+            host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+            file = variables_file.with_name("lifecycle.gcode")
+            start = "START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\n"
+            file.write_text(start + "SD_TEST_MARK ID=1\nPAUSE\nSD_TEST_MARK ID=2\nEND_PRINT\n")
+            fail_bed_wait = True
+            with self.assertLogs(level=logging.WARNING) as log:
+                dispatch.run_script("SDCARD_PRINT_FILE FILENAME=lifecycle.gcode")
+                clock.advance(clock.now)
+            self.assertEqual({entry.getMessage() for entry in log.records}, {"Ошибка нагрева стола"})
+            self.assertEqual(stats.state, "error")
+            self.assertEqual(stats.error_message, "Ошибка нагрева стола")
+            self.assertEqual(marks, [])
+            self.assertFalse(sd.is_active())
+            self.assertFalse(pause.is_paused)
+            fail_bed_wait = False
+            for cancel in (True, False):
+                marks.clear()
+                dispatch.run_script("SDCARD_PRINT_FILE FILENAME=lifecycle.gcode")
+                clock.advance(clock.now)
+                self.assertEqual(stats.state, "paused")
+                self.assertTrue(pause.is_paused)
+                self.assertIsNotNone(sd.current_file)
+                self.assertEqual(marks, [1])
+                self.assertGreater(sd.file_position, 0)
+                self.assertFalse(sd.is_active())
+                if cancel:
+                    dispatch.run_script("CANCEL_PRINT")
+                    self.assertEqual(stats.state, "cancelled")
+                    self.assertEqual(sd.file_position, 0)
+                    self.assertEqual(marks, [1])
+                else:
+                    dispatch.run_script("RESUME")
+                    clock.advance(clock.now)
+                    self.assertEqual(stats.state, "complete")
+                    self.assertEqual(marks, [1, 2])
+                    self.assertGreater(timers["_SDCARD_RESET_FILE"].timer_handler.wake, clock.now)
+                self.assertFalse(pause.is_paused)
+                self.assertIsNone(sd.current_file)
+                self.assertFalse(sd.is_active())
+                self.assertEqual(set(heaters.values()), {0.})
+            return
+        p["print_stats"]["state"] = "printing"
+        sensor = host.objects["gcode_macro _CLIENT_VARIABLE"].variables.get("runout_sensor", "")
 
         dispatch.run_script("SAVE_ZMOD_DATA MESH_TEST=2")
         dispatch.run_script("ZLOAD_VARIABLE")
