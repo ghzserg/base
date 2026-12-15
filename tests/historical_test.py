@@ -1,6 +1,6 @@
 """Регрессии по реальным исправлениям Z-Mod и критическим контрактам."""
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 from unittest.mock import patch
 
@@ -228,6 +228,11 @@ RESTORE_GCODE_STATE MOVE=0 NAME=change_filament_after_z_move
 {% endif %}""", "ifs.early_order")
 
 
+# Сам эксперимент является отрицательным контролем при двух T на одной катушке.
+MUTATIONS += (replace(EARLY_PARKING, name="ifs_cycle_early_same_spool",
+                      check="ifs_no_change", expected="ifs.no_change_xy"),)
+
+
 def mutate_config(cfg, mutation):
     # ConfigParser уже убрал начальные отступы. Проверяем число совпадений
     # и не допускаем незаметно неприменившуюся мутацию.
@@ -291,7 +296,7 @@ class HistoricalTest(MatrixCase):
         if self.profile.repo in ("z_ff5m", "z_ad5x"):
             checks.append("pause_timer")
         if self.profile.repo == "z_ad5x" and not self.screen:
-            checks.extend(("ifs_parking", "ifs_early_parking", "ifs_cycle", "ifs_early_cycle"))
+            checks.extend(("ifs_parking", "ifs_early_parking", "ifs_cycle", "ifs_early_cycle", "ifs_no_change"))
         if self.profile.repo == "z_c5pro":
             checks.append("material")
             checks.extend(["sensor_index"] if self.screen else
@@ -302,6 +307,10 @@ class HistoricalTest(MatrixCase):
     def check_ifs_cycle(self, m):
         from ifs_cycle_test import check_cycle
         check_cycle(self, m, early=False)
+
+    def check_ifs_no_change(self, m):
+        from ifs_cycle_test import check_cycle
+        check_cycle(self, m, early=False, no_change_only=True)
 
     def check_ifs_early_cycle(self, m):
         from ifs_cycle_test import check_cycle

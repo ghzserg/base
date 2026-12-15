@@ -10,7 +10,7 @@ from unittest.mock import patch
 from harness import DEPS, load_module
 
 
-def check_cycle(case, m, early):
+def check_cycle(case, m, early, no_change_only=False):
     _, _, directory = case.context.config(case.profile, case.lang, case.screen, case.new)
     host, p = m.host, m.printer
     dispatch = host.dispatch
@@ -141,19 +141,24 @@ def check_cycle(case, m, early):
                 dispatch._handle_ready()
                 cutter = (20., client["min_y"])
                 trash = (client["custom_park_x"], client["custom_park_y"])
-                scenarios = [(mode, layer, xy, same)
+                scenarios = [(mode, layer, xy, False, configured)
                              for mode in (0, 1, 2) for layer in (1, 2)
                              for xy in ((100., 100.), (200., 190.))
-                             for same in (False,)]
-                scenarios += [(mode, 2, (100., 100.), True) for mode in (0, 1, 2)]
-                scenarios += [(0, 2, (-1., 100.), False)]
-                for mode, layer, xy, same in scenarios:
+                             for configured in (210, 220)]
+                scenarios += [(mode, 2, (100., 100.), True, 220) for mode in (0, 1, 2)]
+                scenarios += [(0, 2, (-1., 100.), False, 220)]
+                if no_change_only:
+                    scenarios = [(2, 2, (100., 100.), True, 220)]
+                for mode, layer, xy, same, configured in scenarios:
                     start = (*xy, 5.)
-                    tag = f"mode={mode} layer={layer} xyz={start} same={same} early={early}"
+                    tag = f"mode={mode} layer={layer} xyz={start} same={same} temp={configured} early={early}"
                     native.write_text(json.dumps(native_data))
+                    # T0 и T1 различны для VirtualSD, но могут соответствовать одной катушке.
+                    mapping.write_text("[1, 1, 3, 4]" if same else "[1, 2, 3, 4]")
                     filament.write_text(json.dumps({
                         "default": ifs_module.DEFAULT_FILAMENT_SETTINGS.copy(),
-                        **{name: {"temp": value} for name, value in ifs.temp_defaults.items()}}))
+                        **{name: {"temp": configured if name == "PLA" else value}
+                           for name, value in ifs.temp_defaults.items()}}))
                     m.variables.update(use_trash_on_print=mode, always_full_color_change=0)
                     p["print_stats"].update(state="printing", info={"current_layer": layer})
                     p["extruder"].update(target=210., temperature=210.)
@@ -173,7 +178,7 @@ def check_cycle(case, m, early):
                     move.reset_last_position()
                     dispatch.run_script("G90\nM82\nM220 S100\nM221 S100\nG1 F2400")
                     before = move.get_status()
-                    dispatch.run_script(f"_A_CHANGE_FILAMENT CHANNEL={0 if same else 1}")
+                    dispatch.run_script("_A_CHANGE_FILAMENT CHANNEL=1")
                     after = move.get_status()
                     final = tuple(position[:3])
                     # Режим 2 сознательно не возвращает XYZ: продолжение задаёт слайсер.
@@ -181,12 +186,13 @@ def check_cycle(case, m, early):
                         if same:
                             expected = (*(cutter if early else xy), 10.)
                             if early:
-                                print("zmod#895: эксперимент уводит сопло при повторном T в режиме 2", flush=True)
+                                print("zmod#895: эксперимент уводит сопло при двух T на одной катушке в режиме 2", flush=True)
                         else:
                             expected = (*trash, 10.)
                     else:
                         expected = start
-                    case.require(final == expected, "ifs.cycle_xyz", f"{tag}: {final} != {expected}")
+                    case.require(final == expected, "ifs.no_change_xy" if no_change_only else "ifs.cycle_xyz",
+                                 f"{tag}: {final} != {expected}")
                     case.assertEqual(tuple(move.last_position[:3]), final, tag)
                     if mode != 2:
                         case.assertEqual(after["absolute_coordinates"], before["absolute_coordinates"], tag)
@@ -201,27 +207,31 @@ def check_cycle(case, m, early):
                     case.require(all(p["toolhead"][k] == v for k, v in limits.items()) and
                                  host.objects["gcode_macro _RESTORE_MOTION_LIMITS"].variables["saved"] == 0,
                                  "ifs.cycle_limits", f"{tag}: лимиты движения не восстановлены")
-                    case.assertEqual(active_channel, 0 if same else 1, tag)
+                    case.assertEqual(active_channel, 1, tag)
                     case.assertFalse(refuelling, tag)
                     case.assertTrue(motion_on and switch_on and loaded, tag)
                     case.assertTrue(all(p[name]["enabled"] for name in sensors.values()), tag)
                     case.assertEqual(p["fan_generic fanM106"]["speed"], .5, tag)
-                    case.assertEqual(p["extruder"]["target"], 220. if mode == 2 and not same else 210., tag)
+                    case.assertEqual(p["extruder"]["target"], float(configured) if mode == 2 and not same else 210., tag)
                     case.assertEqual(host.objects["gcode_macro END_CHANGE_FILAMENT"].variables["last_data"],
                                      {"restore_position": 0, "restore_temp": 0, "temp": 0,
                                       "fan_speed": 0, "channel": 99}, tag)
                     case.assertEqual(len(feed), 0 if same else 1, tag)
                     if not same:
-                        # Первое ожидание происходит перед резкой; положение различается.
-                        case.assertTrue(waits, tag)
-                        case.assertEqual(waits[0], (220., (*(cutter if early else xy), 10.)), tag)
+                        # Проверяем ожидание именно при выгрузке, не ожидание при загрузке.
+                        first_unload = next(i for i, event in enumerate(events) if event[0] == "IFS_F11")
+                        unload_waits = [event for event in events[:first_unload]
+                                        if event[0] == "TEMPERATURE_WAIT"]
+                        case.assertEqual(len(unload_waits), int(configured > 210), tag)
+                        if configured > 210:
+                            case.assertEqual(waits[0], (float(configured), (*(cutter if early else xy), 10.)), tag)
                         expected_feed = start if mode == 0 and layer > 1 else (*trash, 10.)
                         case.assertEqual(feed[0], expected_feed, tag)
                         if mode == 0 and xy[0] < client["min_x"]:
                             saved = move.saved_states["cut_filament_after_x_move"]["last_position"]
                             case.assertEqual(tuple(saved[:3]), (*(cutter if early else xy), 10.), tag)
                             if early:
-                                print("zmod#895: изменён промежуточный путь возврата mode=0 за краем стола", flush=True)
+                                print("zmod#895: изменена сохранённая промежуточная точка mode=0 за краем стола", flush=True)
                     else:
                         case.assertFalse(any(name in ("IFS_F10", "IFS_F11") for name, *_ in events), tag)
     finally:
