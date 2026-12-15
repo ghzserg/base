@@ -11,6 +11,7 @@ from unittest.mock import patch
 from harness import DEPS, MatrixCase, load_module
 from historical_test import ContractViolation, mutate_source
 from printer_boot import boot_printer, load_persistent_state, seed_variables
+from sd_source import virtual_sd_source
 
 
 class ExecutionTest(MatrixCase):
@@ -140,7 +141,7 @@ class ExecutionTest(MatrixCase):
                 host.section(cfg, "printer"))
             host.objects["print_stats"] = stats
             cfg.set("virtual_sdcard", "path", str(variables_file.parent))
-            source = directory / "extras/virtual_sdcard.py"
+            source = virtual_sd_source(tree, directory, self.new)
             if mutation:
                 original = source.read_text()
                 source = variables_file.with_name(source.name)
