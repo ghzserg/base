@@ -489,3 +489,11 @@ Invalid chamber temperature:;잘못된 챔버 온도:
 No valid probe points in bed mesh;베드 메시에 유효한 측정 지점이 없습니다
 open;열림
 No active tool;활성 도구 없음
+AD5X purge volume test;AD5X 퍼지량 테스트
+Stop the print before calibration;보정 전에 인쇄를 중지하세요
+IFS is required;IFS가 필요합니다
+Specify two different physical slots;서로 다른 물리 슬롯 두 개를 지정하세요
+STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP은 1~30 mm3, COUNT는 1~12여야 합니다
+Home all axes and load a bed mesh;모든 축의 원점을 잡고 베드 메시를 불러오세요
+Clear the X and Y offsets;X 및 Y 오프셋을 초기화하세요
+Dots are numbered from left to right. Multiply the first clean dot number by;점은 왼쪽부터 셉니다. 새 색상만 남은 첫 번째 점의 번호 ×

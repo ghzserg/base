@@ -487,3 +487,11 @@ Invalid chamber temperature:;Invalid chamber temperature:
 No valid probe points in bed mesh;No valid probe points in bed mesh
 open;open
 No active tool;No active tool
+AD5X purge volume test;AD5X purge volume test
+Stop the print before calibration;Stop the print before calibration
+IFS is required;IFS is required
+Specify two different physical slots;Specify two different physical slots
+STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP must be 1 to 30 mm3 and COUNT must be 1 to 12
+Home all axes and load a bed mesh;Home all axes and load a bed mesh
+Clear the X and Y offsets;Clear the X and Y offsets
+Dots are numbered from left to right. Multiply the first clean dot number by;Dots are numbered from left to right. Multiply the first clean dot number by
