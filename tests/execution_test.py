@@ -57,7 +57,12 @@ class ExecutionTest(MatrixCase):
         host.objects["virtual_sdcard"] = sd
         host.objects["webhooks"] = SimpleNamespace(register_endpoint=lambda *args: None)
         zmod_module = load_persistent_state(m, tree, directory, variables_file, self.new)
-        pause_module = load_module(directory, "extras/pause_resume.py")
+        pause_source = directory / "extras/pause_resume.py"
+        if mutation and mutation.section == "pause_resume.py":
+            changed = variables_file.with_name("pause_resume.py")
+            changed.write_text(mutate_source(pause_source.read_text(), mutation))
+            pause_source = changed
+        pause_module = load_module(pause_source.parent, pause_source.name)
         pause = pause_module.load_config(host.section(cfg, "pause_resume"))
         host.objects["pause_resume"] = pause
         mod_dir = DEPS / tree.profile.repo / ".shell" if self.new else directory / "extras"
@@ -144,7 +149,7 @@ class ExecutionTest(MatrixCase):
             host.objects["print_stats"] = stats
             cfg.set("virtual_sdcard", "path", str(variables_file.parent))
             source = virtual_sd_source(tree, directory, self.new)
-            if mutation:
+            if mutation and mutation.section == "virtual_sdcard.py":
                 original = source.read_text()
                 source = variables_file.with_name(source.name)
                 source.write_text(mutate_source(original, mutation))
@@ -203,34 +208,46 @@ class ExecutionTest(MatrixCase):
                 heaters.update(heater_bed=60., extruder=210.)
                 dispatch.run_script("M23 control.gcode\nM24")
                 clock.advance(clock.now)
-                self.assertEqual(stats.state, "paused")
-                self.assertTrue(pause.is_paused)
-                self.assertTrue(pause.sd_paused)
-                self.assertIsNotNone(sd.current_file)
-                self.assertFalse(sd.is_active())
-                self.assertEqual(marks, [1])
+                if (stats.state != "paused" or not pause.is_paused
+                        or not pause.sd_paused or sd.current_file is None
+                        or sd.is_active() or marks != [1]):
+                    raise ContractViolation("sd.pause",
+                                            f"Пауза: state={stats.state}, marks={marks}")
                 expected = len(prefix.encode("utf-8"))
                 if sd.file_position != expected:
                     raise ContractViolation("sd.control_offset",
                                             f"Позиция после PAUSE: {sd.file_position}, ожидалось {expected}")
+                saved = sum(name == "SAVE_GCODE_STATE" and args.get("NAME") == "PAUSE_STATE"
+                            for name, args, _ in calls)
                 dispatch.run_script("PAUSE")
                 self.assertEqual(sd.file_position, expected)
+                self.assertEqual(sum(name == "SAVE_GCODE_STATE" and args.get("NAME") == "PAUSE_STATE"
+                                     for name, args, _ in calls), saved)
                 if cancel:
                     dispatch.run_script("CANCEL_PRINT")
                     self.assertEqual(stats.state, "cancelled")
-                    self.assertEqual(sd.file_position, 0)
-                    self.assertEqual(sd.file_size, 0)
+                    if sd.file_position != 0 or sd.file_size != 0:
+                        raise ContractViolation("sd.cancel_offset",
+                                                f"После отмены position={sd.file_position}, size={sd.file_size}")
                     self.assertEqual(set(heaters.values()), {0.})
                     self.assertEqual(marks, [1])
                     clock.advance(clock.now)
                     self.assertEqual(marks, [1])
                 else:
+                    calls.clear()
                     dispatch.run_script("RESUME")
+                    if not sd.is_active():
+                        raise ContractViolation("sd.resume", "RESUME не запустил чтение файла")
+                    restores = [args for name, args, _ in calls
+                                if name == "RESTORE_GCODE_STATE" and args.get("NAME") == "PAUSE_STATE"]
+                    if len(restores) != 1 or restores[0].get("MOVE") != "1":
+                        raise ContractViolation("pause.restore", "Нет восстановления PAUSE_STATE MOVE=1")
                     clock.advance(clock.now)
                     self.assertEqual(marks, [1, 2])
                     self.assertEqual(stats.state, "complete")
                     self.assertEqual(sd.file_position, file.stat().st_size)
-                self.assertFalse(pause.is_paused)
+                if pause.is_paused or pause.pause_command_sent:
+                    raise ContractViolation("pause.clear", "Флаги паузы остались после завершения")
                 self.assertIsNone(sd.current_file)
                 self.assertFalse(sd.is_active())
             # Новый файл не должен наследовать позицию или состояние паузы.

@@ -24,6 +24,28 @@ SD_MUTATION = Mutation("sd_ifs_offset", "z_ad5x / cc041fd", "sd_ifs", "AD5X", Fa
                        "virtual_sdcard.py",
                        "self.file_position = self.next_file_position\n                    continue",
                        "continue", "sd.ifs_offset")
+SD_CONTROL_MUTATIONS = (
+    Mutation("sd_control_character_offset", "искусственная / UTF-8",
+             "sd_control", "AD5M-switch", False, "virtual_sdcard.py",
+             "len(line.encode()) + 1", "len(line) + 1", "sd.control_offset"),
+    Mutation("sd_control_cancel_offset", "искусственная / отмена SD",
+             "sd_control", "AD5M-switch", False, "virtual_sdcard.py",
+             "self.print_stats.note_cancel()\n        self.file_position = self.file_size = 0.",
+             "self.print_stats.note_cancel()", "sd.cancel_offset"),
+    Mutation("pause_no_sd_pause", "искусственная / PauseResume",
+             "sd_control", "AD5M-switch", False, "pause_resume.py",
+             "self.v_sd.do_pause()", "pass", "sd.pause"),
+    Mutation("pause_no_sd_resume", "искусственная / PauseResume",
+             "sd_control", "AD5M-switch", False, "pause_resume.py",
+             "self.v_sd.do_resume()", "pass", "sd.resume"),
+    Mutation("pause_no_restore", "искусственная / PAUSE_STATE",
+             "sd_control", "AD5M-switch", False, "pause_resume.py",
+             'self.gcode.run_script_from_command(\n            "RESTORE_GCODE_STATE NAME=PAUSE_STATE MOVE=1 MOVE_SPEED=%.4f"\n            % (velocity))',
+             "pass", "pause.restore"),
+    Mutation("pause_cancel_no_clear", "искусственная / флаги отмены",
+             "sd_control", "AD5M-switch", False, "pause_resume.py",
+             "self.cmd_CLEAR_PAUSE(gcmd)", "pass", "pause.clear"),
+)
 FAN_MUTATION = Mutation("fan_queue_no_coalesce", "Klipper 14 / GCodeRequestQueue",
                         "alternating", "AD5M-switch", False, "output_pin.py",
                         "while pos + 1 < len(rqueue) and rqueue[pos + 1][0] <= next_time:",
@@ -32,7 +54,7 @@ C5_FAN_MUTATION = Mutation("c5_fan_queue_no_coalesce", "zmod_klipper_c5 / PWM",
                            "empty_alternating", "C5-Pro", False, "fan.py",
                            "while len(queue) > 1 and queue[1][0] <= next_time:",
                            "while False:", "fans.queue")
-MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS
+MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS + SD_CONTROL_MUTATIONS
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -74,7 +96,7 @@ def evaluate(context, spec, mutation=None):
     profile = next(p for p in PROFILES if p.name == spec.profile)
     # Минимальное воспроизведение исторической ошибки; обычный historical
     # дополнительно проверяет контракт во всех применимых режимах.
-    if spec == SD_MUTATION:
+    if spec == SD_MUTATION or spec in SD_CONTROL_MUTATIONS:
         case = ExecutionTest(context, profile, "en", spec.screen, False, spec.check,
                              dict(ExecutionTest.SCENARIOS)[spec.check])
     elif spec in (FAN_MUTATION, C5_FAN_MUTATION):
@@ -94,7 +116,7 @@ def evaluate(context, spec, mutation=None):
     root.addHandler(handler)
     status, detail = "PASS", ""
     try:
-        if spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) or spec in MOTION_MUTATIONS or spec in IFS_LIFECYCLE_MUTATIONS:
+        if spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) or spec in MOTION_MUTATIONS or spec in IFS_LIFECYCLE_MUTATIONS or spec in SD_CONTROL_MUTATIONS:
             case.runTest(mutation)
         else:
             case.run_contract(spec.check, mutation)

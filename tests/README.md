@@ -434,3 +434,13 @@ AD5X stock из fix_config.sh; AD5X new по наличию aio_executor.py
 .shell/klipper/<версия>_virtual_sdcard.py с побайтовой сверкой установленного
 файла, C5 new из zmod_klipper_c5. Для C5 на x86 компилируется настоящий
 C-парсер из форка C5; идентичность с закрытым stock c_helper.so не проверена.
+
+MUTATION для sd_control (AD5M stock): шесть отдельных нарушений
+реального Python-кода. VirtualSD: подсчёт символов вместо байт UTF-8,
+несброшенная позиция/размер при отмене. PauseResume: пропуск do_pause,
+пропуск do_resume, отсутствие RESTORE_GCODE_STATE PAUSE_STATE MOVE=1,
+отсутствие очистки флагов при отмене. Сценарий проверяет также, что
+повторный PAUSE не перезаписывает PAUSE_STATE. Подмена Python-файла только
+во временном каталоге, BASELINE/MUTANT/RECOVERY; нарушение контракта
+отличается от исключения стенда. Мутации измеряются на AD5M stock,
+обычные SD-контракты проверяются на всех 14 сочетаниях без экрана.
