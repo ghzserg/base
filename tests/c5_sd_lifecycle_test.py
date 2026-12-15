@@ -1,0 +1,247 @@
+"""Сквозная печать C5: VirtualSD, смена голов, доки, PAUSE/RESUME."""
+import importlib
+import json
+import logging
+import sys
+import tempfile
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
+
+from dock_motion_model import DockMotionModel
+from harness import DEPS, MatrixCase, load_module
+from printer_boot import PrinterClock
+from sd_source import load_virtual_sd, virtual_sd_source
+
+
+class C5SdLifecycleTest(MatrixCase):
+    SCENARIOS = (("success", {}), ("grab_failure", {}))
+
+    def runTest(self):
+        if self.profile.repo != "z_c5pro" or self.screen:
+            self.skipTest("Доки управляются Z-Mod на C5/C5 Pro без родного экрана")
+        tree, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
+        m = self.macros()
+        module_path = DEPS / "z_c5pro/.shell" if self.new else directory / "extras"
+        self.assertEqual((module_path / "zmod_color.py").read_bytes(),
+                         (DEPS / "z_c5pro/.shell/zmod_color.py").read_bytes())
+        package = ModuleType("test_c5_sd_extras")
+        package.__path__ = [str(module_path)]
+        sys.modules[package.__name__] = package
+        try:
+            module = importlib.import_module(package.__name__ + ".zmod_color")
+            with tempfile.TemporaryDirectory(dir=self.context.work) as path:
+                work = Path(path)
+                (work / "general.json").write_text(json.dumps({"serialNumber": "TEST"}))
+                (work / "network.json").write_text(json.dumps({"lanModeCode": "TEST"}))
+                (work / "filament.json").write_text("{}")
+                with patch.multiple(module, FFCONFIG=str(work) + "/",
+                                    TYPECONFIG=str(work / "materials.json"),
+                                    FILE_CONFIG=str(work / "file.json")):
+                    self.check_lifecycle(m, tree, directory, module, work)
+        finally:
+            for name in tuple(sys.modules):
+                if name == package.__name__ or name.startswith(package.__name__ + "."):
+                    sys.modules.pop(name, None)
+
+    def check_lifecycle(self, m, tree, directory, module, work):
+        host, cfg, p = m.host, m.config, m.printer
+        dispatch = host.dispatch
+        clock = PrinterClock()
+        clock.bind(host.reactor)
+        docks = [(290., y) for y in (40., 100., 160., 220.)]
+        calibration = {"z_station_pos": -1.78}
+        for tool, (x, y) in enumerate(docks):
+            suffix = "" if tool == 0 else str(tool)
+            calibration.update({f"x_check_pos{suffix}": x, f"y_check_pos{suffix}": y,
+                                f"t{tool}_offset_x": 0., f"t{tool}_offset_y": 0.,
+                                f"t{tool}_offset_z": -1.78})
+        (work / "extruder.json").write_text(json.dumps(calibration))
+        (work / "zoffset.json").write_text(json.dumps(
+            {f"z_offset_t{tool + 1}": 0. for tool in range(4)}))
+        model = DockMotionModel(m, directory, docks)
+        move = model.gcode_move
+        p["toolhead"].update(max_velocity=300., max_accel=5000., square_corner_velocity=5.)
+        p["heater_bed"] = {"target": 60., "temperature": 60.}
+        p["idle_timeout"] = {"state": "Printing"}
+        p["fan_generic fanM106"] = {"speed": .5}
+        settings = p["configfile"]["settings"]
+        settings["idle_timeout"] = {"timeout": cfg.getfloat("idle_timeout", "timeout")}
+        settings["printer"]["kinematics"] = cfg.get("printer", "kinematics")
+        sensors = {}
+        for tool in range(4):
+            heater = "extruder" if tool == 0 else f"extruder{tool}"
+            p[heater] = {"target": 210., "temperature": 210., "can_extrude": True}
+            for prefix, section in (("fd", "filament_switch_sensor"),
+                                    ("fm", "filament_motion_sensor")):
+                name = f"{prefix}_ex{tool}"
+                sensors[name] = {"enabled": tool == 0, "filament_detected": True}
+                p[f"{section} {name}"] = sensors[name]
+        host.objects["save_variables"] = SimpleNamespace(
+            allVariables=m.variables, get_status=lambda _: {"variables": m.variables})
+        host.objects["webhooks"] = SimpleNamespace(register_endpoint=lambda *args: None)
+        host.is_shutdown = lambda: False
+        color = module.load_config(host.section(cfg, "zmod_color"))
+        host.objects["zmod_color"] = color
+        color.lang = self.lang
+        color.toolhead = model
+        color.gcode_move = move
+        color.macro_obj = None
+        color.COLOR_MAPPING = {"ffffff": "White"}
+        color.fd_sensors = [host.lookup_object(f"filament_switch_sensor fd_ex{i}")
+                            for i in range(4)]
+        color.home_objs = [SimpleNamespace(get_status=lambda _, i=i: {"state": model.home[i]})
+                           for i in range(4)]
+        color.grab_objs = [SimpleNamespace(get_status=lambda _, i=i: {"state": model.grab[i]})
+                           for i in range(4)]
+        color.retry = 2
+
+        stats = load_module(directory, "extras/print_stats.py").load_config(
+            host.section(cfg, "printer"))
+        host.objects["print_stats"] = stats
+        cfg.set("virtual_sdcard", "path", str(work))
+        # Прогрев следующих голов проверяется отдельно: в этом сценарии
+        # тестируем смену, байтовое смещение и восстановление после ошибки.
+        cfg.set("virtual_sdcard", "enable_preheat", "False")
+        source = virtual_sd_source(tree, directory, self.new)
+        sd = load_virtual_sd(source, tree, self.context.work).load_config(
+            host.section(cfg, "virtual_sdcard"))
+        host.objects["virtual_sdcard"] = sd
+        pause = load_module(directory, "extras/pause_resume.py").load_config(
+            host.section(cfg, "pause_resume"))
+        host.objects["pause_resume"] = pause
+        settings["pause_resume"] = {"recover_velocity": pause.recover_velocity}
+        dispatch.get_mutex().test = lambda: False
+
+        marks, responses, counts = [], [], []
+        dispatch.register_output_handler(responses.append)
+
+        def hardware(gcmd):
+            name = gcmd.get_command()
+            args = gcmd.get_command_parameters()
+            if name in ("MOTOR_GRAB", "MOTOR_GRAB2", "MOTOR_RELEASE", "MOTOR_STOP"):
+                model.motor(gcmd)
+                tool = model.latched
+                model.status["extruder"] = ("" if tool is None else
+                                           "extruder" if tool == 0 else f"extruder{tool}")
+            elif name in ("M104", "M104.1"):
+                tool = gcmd.get_int("T", 0)
+                heater = p["extruder" if tool == 0 else f"extruder{tool}"]
+                temp = gcmd.get_float("S")
+                heater.update(target=temp, temperature=temp, can_extrude=temp >= 170)
+            elif name == "SET_HEATER_TEMPERATURE":
+                temp = gcmd.get_float("TARGET")
+                p[gcmd.get("HEATER")].update(
+                    target=temp, temperature=temp, can_extrude=temp >= 170)
+            elif name == "M140":
+                temp = gcmd.get_float("S")
+                p["heater_bed"].update(target=temp, temperature=temp)
+            elif name == "TEMPERATURE_WAIT":
+                temp = p[gcmd.get("SENSOR")]["temperature"]
+                self.assertGreaterEqual(temp, gcmd.get_float("MINIMUM"))
+                self.assertLessEqual(temp, gcmd.get_float("MAXIMUM"))
+            elif name == "_SET_FAN_SPEED":
+                p["fan_generic fanM106"]["speed"] = gcmd.get_float("SPEED")
+            elif name == "_SET_FILAMENT_SENSOR":
+                sensors[gcmd.get("SENSOR")]["enabled"] = bool(gcmd.get_int("ENABLE"))
+            elif name == "SET_VELOCITY_LIMIT":
+                for arg, key in (("VELOCITY", "max_velocity"), ("ACCEL", "max_accel"),
+                                 ("SQUARE_CORNER_VELOCITY", "square_corner_velocity")):
+                    if arg in args:
+                        p["toolhead"][key] = gcmd.get_float(arg)
+            elif name == "SD_TEST_MARK":
+                self.assertTrue(sd.cmd_from_sd)
+                marks.append((gcmd.get_int("ID"), tuple(move.get_status()["gcode_position"]),
+                              color.get_status(clock.now)["active_tool_id"], sd.file_position))
+
+        for name in ("MOTOR_GRAB", "MOTOR_GRAB2", "MOTOR_RELEASE", "MOTOR_STOP",
+                     "RESPOND", "M400", "M104", "M140", "SET_HEATER_TEMPERATURE",
+                     "TEMPERATURE_WAIT", "_SET_FILAMENT_SENSOR", "RESET_FILAMENT_SENSOR",
+                     "SET_VELOCITY_LIMIT", "SET_FAN_SPEED", "SET_IDLE_TIMEOUT",
+                     "UPDATE_DELAYED_GCODE", "SD_TEST_MARK"):
+            if name not in dispatch.ready_gcode_handlers:
+                dispatch.register_command(name, hardware)
+        aliases = ("PAUSE", "RESUME", "CANCEL_PRINT", "M24", "M25",
+                   "SDCARD_PRINT_FILE", "SDCARD_RESET_FILE", "SET_PRINT_STATS_INFO",
+                   "SET_IDLE_TIMEOUT", "SET_FAN_SPEED", "M104")
+        for callback in host.handlers["klippy:connect"]:
+            if callback.__self__ is pause or getattr(callback.__self__, "alias", None) in aliases:
+                callback()
+        for section, macro in host.objects.items():
+            if section.startswith("gcode_macro "):
+                def record(context, action=macro.template.run_gcode_from_command, alias=macro.alias):
+                    counts.append(alias)
+                    action(context)
+                    host.chained.add(alias)
+                macro.template.run_gcode_from_command = record
+
+        # Смена начинается не с подложного active_tool_id, а с реального
+        # захвата T0. Сигналы восьми датчиков зависят от модели доков.
+        host.execute("_T_IN T=0\nG90\nM83\nG1 X130 Y130 Z12 F1200\nG92 E7")
+        self.assertEqual(color.get_status(clock.now)["active_tool_id"], 0)
+        self.assertEqual(model.events, [("grab", 0)])
+        if self.scenario == "grab_failure":
+            model.fail_grab = color.retry
+        header = "SET_PRINT_STATS_INFO TOTAL_LAYER=10 CURRENT_LAYER=3\nSD_TEST_MARK ID=1\n"
+        change = "T1 ; смена головы\n"
+        after_change = "SD_TEST_MARK ID=2\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=3\n"
+        pause_line = "" if self.scenario == "grab_failure" else "PAUSE\n"
+        tail = "T1\nG1 E1 F300\nSD_TEST_MARK ID=4\nT2\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=5\n"
+        file = work / "c5.gcode"
+        file.write_text(header + change + after_change + pause_line + tail, encoding="utf-8")
+        host.execute("M23 c5.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\nSDCARD_ENABLE_FFM ENABLE=1\nM24")
+        if self.scenario == "grab_failure":
+            reason = "Ошибка T_IN после" if self.lang == "ru" else "T_IN Error after"
+            with self.assertLogs(level=logging.WARNING) as log:
+                clock.advance(clock.now)
+            for record in log.records:
+                self.assertIn(reason, record.getMessage())
+            self.assertTrue(any(reason in response for response in responses))
+            self.assertEqual([mark[0] for mark in marks], [1])
+            self.assertEqual(sd.file_position, len(header.encode("utf-8")))
+            self.assertEqual(color.get_status(clock.now)["active_tool_id"], -1)
+            self.assertEqual(host.objects["gcode_macro _B_CHANGE_FILAMENT"].variables["t"], 1)
+            self.assertEqual(model.events, [("grab", 0), ("release", 0),
+                                            ("grab", 1), ("release", 1),
+                                            ("grab", 1), ("release", 1)])
+            self.assertTrue(sd.change_filament)
+        else:
+            clock.advance(clock.now)
+            self.assertEqual([mark[0] for mark in marks], [1, 2, 3])
+            self.assertAlmostEqual(marks[1][1][2], 17.)
+            self.assertEqual(marks[1][2], 1)
+            self.assertEqual(marks[2][1][:3], (130., 130., 12.))
+            self.assertEqual(sd.file_position, len((header + change + after_change + pause_line).encode("utf-8")))
+            self.assertFalse(sd.change_filament)
+        self.assertEqual(stats.state, "paused")
+        self.assertTrue(pause.is_paused)
+        self.assertFalse(sd.is_active())
+
+        # При отказе _B_CHANGE_FILAMENT выполняется из RESUME, а T1
+        # перечитывается из файла уже с правильным load_channel.
+        host.execute("RESUME")
+        clock.advance(clock.now)
+        self.assertEqual([mark[0] for mark in marks], [1, 2, 3, 4, 5])
+        self.assertEqual(marks[2][1][:3], (130., 130., 12.))
+        self.assertEqual(marks[3][2], 1)
+        self.assertEqual(marks[-1][1][:3], (130., 130., 12.))
+        self.assertEqual(marks[-1][2], 2)
+        self.assertEqual(color.get_status(clock.now)["active_tool_id"], 2)
+        self.assertEqual(model.latched, 2)
+        self.assertEqual(model.home.count("RELEASED"), 1)
+        self.assertEqual(model.grab.count("PRESSED"), 1)
+        self.assertEqual(sd.load_channel, 2)
+        self.assertFalse(sd.change_filament)
+        self.assertFalse(pause.is_paused)
+        self.assertEqual(stats.state, "complete")
+        self.assertIsNone(sd.current_file)
+        self.assertEqual(sd.file_position, file.stat().st_size)
+        self.assertEqual(host.objects["gcode_macro _B_CHANGE_FILAMENT"].variables["t"], -1)
+        self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 2)
+        self.assertEqual([name for name, state in sensors.items() if state["enabled"]],
+                         ["fd_ex2", "fm_ex2"])
+        expected = [("grab", 0), ("release", 0)]
+        if self.scenario == "grab_failure":
+            expected += [("grab", 1), ("release", 1)] * color.retry
+        expected += [("grab", 1), ("release", 1), ("grab", 2)]
+        self.assertEqual(model.events, expected)

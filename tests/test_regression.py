@@ -37,6 +37,7 @@ from movement_test import MovementTest
 from motion_state_test import MotionStateTest
 from toolchange_state_test import ToolchangeStateTest
 from ifs_lifecycle_test import IfsLifecycleTest
+from c5_sd_lifecycle_test import C5SdLifecycleTest
 from filament_test import FilamentTest
 from restore_test import RestoreTest
 from resonance_test import ResonanceTest
@@ -72,6 +73,7 @@ GROUPS = (
     ("motion_state", MotionStateTest),
     ("toolchange_state", ToolchangeStateTest),
     ("ifs_lifecycle", IfsLifecycleTest),
+    ("c5_sd_lifecycle", C5SdLifecycleTest),
     ("filament", FilamentTest),
     ("restore", RestoreTest),
     ("resonance", ResonanceTest),
