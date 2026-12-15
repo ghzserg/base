@@ -288,9 +288,9 @@ def add_get_zmod_data(file_data, is_ad5x, is_c5pro, is_native_screen, categories
             setting_type = set_data.get('type', TYPE_ASSUMPTION)
 
             if setting_type == 'string':
-                file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables['{setting.lower()}']|default(\"{set_data.get('default', DEFAULT_STRING_ASSUMPTION)}\")|string %}}")
+                file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables.get('{setting.lower()}', \"{set_data.get('default', DEFAULT_STRING_ASSUMPTION)}\")|string %}}")
             else:
-                file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables['{setting.lower()}']|default({set_data.get('default', DEFAULT_VALUE_ASSUMPTION)})|{setting_type} %}}")
+                file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables.get('{setting.lower()}', {set_data.get('default', DEFAULT_VALUE_ASSUMPTION)})|{setting_type} %}}")
 
             valid_options = get_valid_options(set_data, is_ad5x, is_c5pro, is_native_screen)
 
@@ -421,7 +421,7 @@ def add_reset_zmod(file_data, is_ad5x, is_c5pro, is_native_screen, categories, s
             quotechar = '"' if setting_type == 'string' else ''
 
             if valid_options['allow_generic']:
-                file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables['{setting.lower()}'] %}}")
+                file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables.get('{setting.lower()}') %}}")
                 if_line = None
                 for settable_value in settable_values:
                     if if_line == None:
@@ -516,9 +516,9 @@ def add_global(file_data, is_ad5x, is_c5pro, is_native_screen, categories, setti
                     indent_level += 1
 
                 if setting_type == 'string':
-                    file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables['{setting.lower()}']|default(\"{set_data.get('default', DEFAULT_STRING_ASSUMPTION)}\")|string %}}")
+                    file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables.get('{setting.lower()}', \"{set_data.get('default', DEFAULT_STRING_ASSUMPTION)}\")|string %}}")
                 else:
-                    file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables['{setting.lower()}']|default({set_data.get('default', DEFAULT_VALUE_ASSUMPTION)})|{setting_type} %}}")
+                    file_data.append((indent_level * STANDARD_INDENT) + f"{{% set z{setting.lower()} = printer.save_variables.variables.get('{setting.lower()}', {set_data.get('default', DEFAULT_VALUE_ASSUMPTION)})|{setting_type} %}}")
 
                 setting_conditions = get_setting_global_options(setting, set_data, is_ad5x, is_c5pro, is_native_screen)
                 if len(setting_conditions) == 0:

@@ -35,6 +35,7 @@ from restore_test import RestoreTest
 from resonance_test import ResonanceTest
 from print_entry_test import PrintEntryTest
 from historical_test import HistoricalTest
+from module_color_test import ModuleColorTest
 
 
 GROUPS = (
@@ -60,6 +61,7 @@ GROUPS = (
     ("resonance", ResonanceTest),
     ("print_entry", PrintEntryTest),
     ("historical", HistoricalTest),
+    ("module_color", ModuleColorTest),
 )
 
 

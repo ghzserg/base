@@ -212,7 +212,7 @@ def source_key(base, deps, revisions, generator_version):
     files = [(str(p.relative_to(base)), hashlib.sha256(p.read_bytes()).hexdigest())
              for p in paths if p.is_file()]
     versions = {name: importlib.metadata.version(name) for name in
-                ("Jinja2", "MarkupSafe", "requests", "urllib3", "certifi", "idna", "charset-normalizer")}
+                ("Jinja2", "MarkupSafe", "requests", "urllib3", "certifi", "idna", "charset-normalizer", "pyserial")}
     family = (".shell/0.sh", ".shell/.theme", ".shell/.fluidd-theme",
               ".shell/*.py", ".shell/start.sh", ".shell/fix_config.sh",
               ".shell/klipper/*_virtual_sdcard.py", ".shell/patch_c5pro.sh",

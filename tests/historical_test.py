@@ -34,6 +34,26 @@ class Mutation:
 # Обратные изменения из реальных коммитов. Для удалённых блоков
 # используются эквивалентные старому поведению выражения.
 MUTATIONS = (
+    Mutation("clear_missing_fix", "base#50 / Jinja dict.clear", "clear_default",
+             "AD5M-switch", False, "gcode_macro _FIX_CLEAR",
+             "printer.save_variables.variables.get('clear', \"LINE_PURGE\")",
+             "printer.save_variables.variables['clear']|default(\"LINE_PURGE\")", "clear.fix"),
+    Mutation("clear_missing_scan", "base#50 / Jinja dict.clear", "clear_default",
+             "AD5M-switch", False, "gcode_macro SDCARD_PRINT_FILE",
+             "printer.save_variables.variables.get('clear', \"LINE_PURGE\")",
+             "printer.save_variables.variables['clear']|default(\"LINE_PURGE\")", "clear.scan"),
+    Mutation("clear_missing_start", "base#50 / Jinja dict.clear", "clear_default",
+             "AD5M-switch", False, "gcode_macro _START_PRINT",
+             "printer.save_variables.variables.get('clear', \"LINE_PURGE\")",
+             "printer.save_variables.variables['clear']|default(\"LINE_PURGE\")", "clear.start"),
+    Mutation("clear_missing_native_resume", "base#50 / Jinja dict.clear", "clear_default",
+             "AD5M-switch", True, "gcode_macro M26",
+             "printer.save_variables.variables.get('clear', \"LINE_PURGE\")",
+             "printer.save_variables.variables['clear']|default(\"LINE_PURGE\")", "clear.resume"),
+    Mutation("clear_missing_generated", "base#50 / Jinja dict.clear", "clear_default",
+             "AD5M-switch", False, "gcode_macro GET_ZMOD_DATA",
+             "printer.save_variables.variables.get('clear', \"LINE_PURGE\")",
+             "printer.save_variables.variables['clear']|default(\"LINE_PURGE\")", "clear.report"),
     Mutation("md5_default_delete", "base#43 / 2dd130d", "md5_default",
              "AD5M-switch", False, "gcode_macro CHECK_MD5",
              '{% set delete = params.DELETE|default("False")|string %}',
@@ -211,7 +231,7 @@ class HistoricalTest(MatrixCase):
         # Один проход по конфигурации, независимое состояние каждого контракта.
         checks = ["md5_default", "movement", "mesh_retract", "mesh_offset",
                   "prepare_params", "mcu_force", "motion_limits", "stop_heaters",
-                  "md5_cancel", "filament_sensor"]
+                  "md5_cancel", "filament_sensor", "clear_default"]
         if self.profile.repo in ("z_ff5m", "z_ad5x"):
             checks.append("pause_timer")
         if self.profile.repo == "z_c5pro":
@@ -220,6 +240,43 @@ class HistoricalTest(MatrixCase):
                           ["heater_timer", "filament_reset"])
         for check in checks:
             self.run_contract(check)
+
+    def check_clear_default(self, m):
+        p = m.printer
+        m.variables.update(disable_priming=0, use_kamp=0)
+        p["configfile"]["settings"]["virtual_sdcard"] = {"path": "/test/"}
+        m.host.set_variable("_KAMP_Settings", "fast", "False")
+        m.host.set_variable("_START_PRINT", "zbed_temp", "60.0")
+        m.host.set_variable("_START_PRINT", "zextruder_temp", "210.0")
+        p["virtual_sdcard"]["file_path"] = "test.gcode"
+        for value in (None, "LINE_PURGE", "_CLEAR2"):
+            if value is None:
+                m.variables.pop("clear", None)
+            else:
+                m.variables["clear"] = value
+            expected = value or "LINE_PURGE"
+            if value == "_CLEAR2":
+                p["configfile"]["settings"]["gcode_macro _clear2"] = {}
+            self.require(m.render("_FIX_CLEAR") == [], "clear.fix",
+                         "Штатный алгоритм не требует исправления")
+            scan = 'ZEXCLUDE FAST=1 SCAN_FIRST=1 FILENAME="test.gcode"'
+            commands = m.render("SDCARD_PRINT_FILE", FILENAME="test.gcode")
+            self.require((scan in commands) == (expected == "LINE_PURGE"),
+                         "clear.scan", "Неверное решение о сканировании файла")
+            if self.screen:
+                self.require((scan in m.render("M26", S=0)) == (expected == "LINE_PURGE"),
+                             "clear.resume", "Неверное решение о сканировании M26")
+            commands = m.render("_START_PRINT")
+            self.require(expected in commands and not any("BUILT-IN METHOD" in c.upper() for c in commands),
+                         "clear.start", "Неверный алгоритм очистки в START_PRINT")
+            commands = m.render("GET_ZMOD_DATA")
+            report = ("Алгоритм очистки линией: " if self.lang == "ru" else "Purge algorithm: ") + expected
+            self.require(any(report in c for c in commands if c.startswith("RESPOND"))
+                         and not any("built-in method" in c for c in commands),
+                         "clear.report", "Неверное значение в GET_ZMOD_DATA")
+        m.variables["clear"] = "missing_macro"
+        self.require(m.render("_FIX_CLEAR") == ['SAVE_VARIABLE VARIABLE=clear VALUE="\\"LINE_PURGE\\""'],
+                     "clear.invalid", "Не восстановлен несуществующий алгоритм")
 
     def check_md5_default(self, m):
         self.require('RUN_SHELL_COMMAND CMD=check_md5 PARAMS="test.gcode False"'
