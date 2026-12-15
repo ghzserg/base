@@ -163,6 +163,11 @@ def mutate_config(cfg, mutation):
     # ConfigParser уже убрал начальные отступы. Проверяем число совпадений
     # и не допускаем незаметно неприменившуюся мутацию.
     script = cfg.get(mutation.section, "gcode", raw=True)
+    # Старый блок иногда содержит исправленное выражение внутри себя.
+    # Повторное применение к уже изменённому шаблону недопустимо.
+    if (mutation.fixed != mutation.faulty and mutation.fixed in mutation.faulty
+            and mutation.faulty in script):
+        raise ValueError(f"{mutation.name}: мутация уже применена")
     pattern = r"\n[ \t]*".join(re.escape(line) for line in mutation.fixed.split("\n"))
     matches = list(re.finditer(pattern, script))
     if len(matches) != mutation.occurrences:
