@@ -1,0 +1,29 @@
+name: Регрессионные тесты Z-Mod — FAST
+on:
+  pull_request:
+    paths:
+      - '**.cfg'
+      - 'csv/**'
+      - 'tests/**'
+      - '!tests/coverage_matrix.json'
+      - '.github/actions/regression-setup/**'
+      - '.github/workflows/regression*.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/regression-setup
+        id: setup
+      - run: python tests/matrix_test.py
+      - run: python tests/test_regression.py --fast
+        env:
+          ZMOD_GENERATOR_PYTHON: ${{ steps.setup.outputs.generator-python }}
