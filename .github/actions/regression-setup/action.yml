@@ -48,8 +48,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_c5pro
-        # Временно: проверка исправления из z_c5pro#24 до слияния.
-        ref: 1d6d752137b33040999c626dfbb83d60df615beb
+        ref: '1.7'
         path: .test-deps/z_c5pro
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -119,8 +118,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5
-        # Временно: проверка исправления из zmod_klipper_c5#32 до слияния.
-        ref: 15c68c4cea3fd66bf991854988fc9419101bed8c
+        ref: main
         path: .test-deps/zmod_klipper_c5
         persist-credentials: false
         sparse-checkout-cone-mode: false
