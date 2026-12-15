@@ -134,8 +134,19 @@ class KlipperHost:
     def section(self, config, section):
         return self.configfile.ConfigWrapper(self, config, {}, section)
 
-    def load_macros(self, config):
+    def load_macros(self, config, compiled_templates=None):
         engine = self.macro.PrinterGCodeMacro(self.section(config, "printer"))
+        if compiled_templates is not None:
+            compile_source = engine.env.compile
+
+            def compile_once(source):
+                # Разделяем только скомпилированный код. Каждый запуск получает
+                # собственные шаблоны, контексты и переменные Klipper.
+                if source not in compiled_templates:
+                    compiled_templates[source] = compile_source(source)
+                return compiled_templates[source]
+
+            engine.env.compile = compile_once
         self.objects["gcode_macro"] = engine
         for section in config.sections():
             wrapper = self.section(config, section)
@@ -397,10 +408,10 @@ mount() {
 
 
 class Macros:
-    def __init__(self, config, profile, lang, new, directory):
+    def __init__(self, config, profile, lang, new, directory, compiled_templates):
         self.config = config
         self.host = KlipperHost(directory)
-        self.host.load_macros(config)
+        self.host.load_macros(config, compiled_templates)
         self.printer = self.host.status
         self.error = self.host.command_error
         self.variables = {
@@ -462,6 +473,7 @@ class MatrixContext:
         self.inventory = {}
         self.rendered = {}
         self.chained = {}
+        self.compiled_templates = defaultdict(dict)
         for repo in FAMILIES:
             path = DEPS / repo
             if not (path / ".shell/fix_config.sh").is_file():
@@ -518,7 +530,9 @@ class MatrixCase(unittest.TestCase):
     def macros(self):
         # Каждый тест получает независимое состояние и копию конфига.
         _, cfg, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
-        m = Macros(deepcopy(cfg), self.profile, self.lang, self.new, directory)
+        macro_source = (directory / "extras/gcode_macro.py").read_bytes()
+        templates = self.context.compiled_templates[macro_source]
+        m = Macros(deepcopy(cfg), self.profile, self.lang, self.new, directory, templates)
         m.variables.update(self.save_variables)
         key = (self.profile.name, self.lang, self.screen, self.new)
         m.host.rendered = self.context.rendered.setdefault(key, set())
