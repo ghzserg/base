@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -19,6 +18,7 @@ from types import SimpleNamespace
 BASE = Path(__file__).resolve().parents[1]
 DEPS = Path(os.environ.get("ZMOD_TEST_DEPS", BASE / ".test-deps")).resolve()
 LANGS = tuple(os.environ.get("ZMOD_TEST_LANGS", "en,ru").split(","))
+GENERATOR_PYTHON = os.environ.get("ZMOD_GENERATOR_PYTHON", "python3.12")
 REPOS = ("z_ff5m", "z_ad5x", "z_c5pro")
 STOCK = {
     "z_ff5m": "stock/opt/klipper/klippy",
@@ -183,9 +183,9 @@ def prepare_sources(work):
         shutil.copy2(path, source / path.name)
     shutil.copytree(BASE / "csv", source / "csv")
     output = work / "translate"
-    run([sys.executable, "make_config_macros.py"], cwd=source / "csv")
+    run([GENERATOR_PYTHON, "make_config_macros.py"], cwd=source / "csv")
     for lang in LANGS:
-        run([sys.executable, "translate.py", f"{lang}.csv",
+        run([GENERATOR_PYTHON, "translate.py", f"{lang}.csv",
              str(output) + "/"], cwd=source / "csv")
         if not (output / lang / "base.cfg").is_file():
             raise AssertionError(f"Не сгенерированы конфиги {lang}")

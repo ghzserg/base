@@ -106,7 +106,13 @@ jobs:
             /klippy/gcode.py
             /klippy/extras/gcode_macro.py
       - uses: actions/setup-python@v5
+        id: generator-python
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: python -m pip install 'Jinja2==3.1.6'
       - run: python tests/test_regression.py
+        env:
+          ZMOD_GENERATOR_PYTHON: ${{ steps.generator-python.outputs.python-path }}
