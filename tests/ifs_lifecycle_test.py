@@ -14,6 +14,7 @@ from sd_source import virtual_sd_source
 from historical_test import ContractViolation, Mutation, mutate_config
 from motion_model import MotionModel
 from printer_boot import PrinterClock, load_persistent_state, seed_variables
+from tenz_model import TenzModel
 
 
 IFS_LIFECYCLE_MUTATIONS = (
@@ -222,6 +223,9 @@ class IfsLifecycleTest(MatrixCase):
         else:
             boundaries += ("SDCARD_SET_CHANNEL", "SDCARD_CLEAR_REFUELLING",
                            "SDCARD_ENABLE_FFM", "PAUSE")
+        if full_print:
+            boundaries = tuple(name for name in boundaries
+                               if name not in ("ZCONTROL_ON", "ZCONTROL_OFF"))
         for name in boundaries:
             if name in dispatch.ready_gcode_handlers:
                 dispatch.register_command(name, None)
@@ -233,9 +237,9 @@ class IfsLifecycleTest(MatrixCase):
         if full_print:
             # Не заменяем зарегистрированные команды IFS или макросы.
             # Системные службы и MCU остаются аппаратными границами.
-            for name in ("RUN_SHELL_COMMAND", "ZCONTROL_AUTO", "ZCONTROL_Z", "LOAD_CELL_TARE",
-                         "_LOAD_CELL_TARE", "SET_SKEW", "SET_INPUT_SHAPER", "TURN_OFF_HEATERS", "M107",
-                         "QUERY_PROBE", "RESET_FILAMENT_SENSOR", "SET_PIN", "SET_LED"):
+            for name in ("RUN_SHELL_COMMAND", "SET_SKEW", "SET_INPUT_SHAPER",
+                         "TURN_OFF_HEATERS", "M107", "QUERY_PROBE", "RESET_FILAMENT_SENSOR",
+                         "SET_PIN", "SET_LED", "TEST_AFTER_START"):
                 if name not in dispatch.ready_gcode_handlers:
                     dispatch.register_command(name, hardware)
         if sd_scenario:
@@ -287,6 +291,9 @@ class IfsLifecycleTest(MatrixCase):
             pause = load_module(directory, "extras/pause_resume.py").load_config(
                 host.section(cfg, "pause_resume"))
             host.objects["pause_resume"] = pause
+            if full_print:
+                tenz = TenzModel(m, tree, directory, self.new, clock)
+                tenz.feed_weight(150.)
             p["configfile"]["settings"]["pause_resume"] = {
                 "recover_velocity": pause.recover_velocity}
             p["configfile"]["settings"]["printer"]["kinematics"] = cfg.get("printer", "kinematics")
@@ -348,6 +355,8 @@ class IfsLifecycleTest(MatrixCase):
             self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 1)
             self.assertIn("_PRINT_CLEAR_NOZZLE", host.chained)
             self.assertIn("_START_PRINT", host.chained)
+            self.assertGreaterEqual(tenz.commands.count("H1"), 1)
+            self.assertEqual(sum(name == "TEST_AFTER_START" for name, _ in calls), 1)
             loads = sum(cmd.startswith("F10 ") for cmd in uart)
             self.assertGreater(loads, 0)
             host.execute("RESUME")
@@ -372,6 +381,7 @@ class IfsLifecycleTest(MatrixCase):
             self.assertIn("F18", uart)
             self.assertIn("END_PRINT", host.chained)
             self.assertIn("_COMMON_END_PRINT", host.chained)
+            self.assertEqual(tenz.driver.zcontrol, 0)
             return
         if sd_scenario:
             # Смещения считаются в байтах UTF-8, включая комментарий к T.

@@ -132,6 +132,14 @@ class C5SdLifecycleTest(MatrixCase):
         color.grab_objs = [SimpleNamespace(get_status=lambda _, i=i: {"state": model.grab[i]})
                            for i in range(4)]
         color.retry = 2
+        if full_print:
+            for i in range(4):
+                host.objects[f"gcode_button extruder_pos{i + 1}"] = color.home_objs[i]
+                host.objects[f"gcode_button extruder_grab{i + 1}"] = color.grab_objs[i]
+            for name in ("frontDoor", "topDoor"):
+                section = "gcode_button " + name
+                if cfg.has_section(section):
+                    p[section] = {"state": "PRESSED"}
 
         stats = load_module(directory, "extras/print_stats.py").load_config(
             host.section(cfg, "printer"))
@@ -256,7 +264,7 @@ class C5SdLifecycleTest(MatrixCase):
                      "UPDATE_DELAYED_GCODE", "SD_TEST_MARK", "TURN_OFF_HEATERS",
                      "SAVE_VARIABLE", "RUN_SHELL_COMMAND", "_ZMOD_CANCEL_PREPARED",
                      "SET_SKEW", "ZCONTROL_OFF", "M106", "M107",
-                     "SET_INPUT_SHAPER"):
+                     "SET_INPUT_SHAPER", "TEST_AFTER_START"):
             if name not in dispatch.ready_gcode_handlers:
                 dispatch.register_command(name, hardware)
         aliases = ("PAUSE", "RESUME", "CANCEL_PRINT", "M24", "M25",
@@ -273,6 +281,12 @@ class C5SdLifecycleTest(MatrixCase):
                     action(context)
                     host.chained.add(alias)
                 macro.template.run_gcode_from_command = record
+
+        if full_print:
+            # Настоящая инициализация color на готовом конфиге. Фоновая
+            # публикация в Moonraker не запускается в тестовом процессе.
+            with patch.object(module.threading.Thread, "start", return_value=None):
+                color._handle_ready()
 
         # Смена начинается не с подложного active_tool_id, а с реального
         # захвата T0. Сигналы восьми датчиков зависят от модели доков.
@@ -322,7 +336,7 @@ class C5SdLifecycleTest(MatrixCase):
         else:
             clock.advance(clock.now)
             self.assertEqual(stats.state, "paused", (stats.error_message, responses[-12:]))
-            self.assertEqual([mark[0] for mark in marks], [1, 2, 3])
+            self.assertEqual([mark[0] for mark in marks], [1, 2, 3], responses[-18:])
             self.assertAlmostEqual(marks[1][1][2], 17.)
             self.assertEqual(marks[1][2], 1)
             if [mark[4] for mark in marks] != ["PART"] * 3:

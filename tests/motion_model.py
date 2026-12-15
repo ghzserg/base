@@ -1,7 +1,13 @@
 """Граница физического движения для настоящего gcode_move."""
 import math
+from collections import namedtuple
 
 from harness import load_module
+
+
+# Coord в новых Klipper принимает один iterable, в старых — четыре
+# аргумента. Состояние физической модели одинаково в обеих версиях.
+Position = namedtuple("Position", "x y z e")
 
 
 class MotionModel:
@@ -27,7 +33,7 @@ class MotionModel:
         return list(self.position)
 
     def get_status(self, eventtime):
-        self.status["position"] = self.host.dispatch.Coord(*self.position)
+        self.status["position"] = Position(*self.position)
         return self.status
 
     def move(self, position, speed):

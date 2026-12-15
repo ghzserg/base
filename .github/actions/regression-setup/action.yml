@@ -109,6 +109,7 @@ runs:
           /klippy/extras/aio_executor.py
           /klippy/extras/print_stats.py
           /klippy/extras/filament_switch_sensor.py
+          /klippy/extras/temperature_sensor.py
           /klippy/toolhead.py
           /klippy/extras/exclude_object.py
           /klippy/extras/fan.py
