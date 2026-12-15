@@ -101,6 +101,7 @@ runs:
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
           /klippy/extras/delayed_gcode.py
@@ -125,6 +126,7 @@ runs:
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
           /klippy/extras/delayed_gcode.py

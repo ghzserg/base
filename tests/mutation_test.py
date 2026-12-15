@@ -16,6 +16,7 @@ from excluded_fans_test import ExcludedFansTest
 from harness import MatrixContext, PROFILES
 from historical_test import ContractViolation, HistoricalTest, MUTATIONS as MACRO_MUTATIONS, Mutation, mutate_config
 from module_sensors_test import ModuleSensorsTest, PYTHON_MUTATIONS
+from motion_state_test import MOTION_MUTATIONS, MotionStateTest
 
 
 SD_MUTATION = Mutation("sd_ifs_offset", "z_ad5x / cc041fd", "sd_ifs", "AD5X", False,
@@ -30,7 +31,7 @@ C5_FAN_MUTATION = Mutation("c5_fan_queue_no_coalesce", "zmod_klipper_c5 / PWM",
                            "empty_alternating", "C5-Pro", False, "fan.py",
                            "while len(queue) > 1 and queue[1][0] <= next_time:",
                            "while False:", "fans.queue")
-MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION)
+MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) + MOTION_MUTATIONS
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -77,6 +78,8 @@ def evaluate(context, spec, mutation=None):
                              dict(ExecutionTest.SCENARIOS)[spec.check])
     elif spec in (FAN_MUTATION, C5_FAN_MUTATION):
         case = ExcludedFansTest(context, profile, "en", spec.screen, True, spec.check)
+    elif spec in MOTION_MUTATIONS:
+        case = MotionStateTest(context, profile, "en", spec.screen, False, spec.check)
     else:
         test = ModuleSensorsTest if spec in PYTHON_MUTATIONS else HistoricalTest
         case = test(context, profile, "en", spec.screen, False)
@@ -87,7 +90,7 @@ def evaluate(context, spec, mutation=None):
     root.addHandler(handler)
     status, detail = "PASS", ""
     try:
-        if spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION):
+        if spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) or spec in MOTION_MUTATIONS:
             case.runTest(mutation)
         else:
             case.run_contract(spec.check, mutation)

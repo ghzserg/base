@@ -34,6 +34,9 @@ from maintenance_test import MaintenanceTest
 from mesh_calibration_test import MeshCalibrationTest
 from md5_test import Md5Test
 from movement_test import MovementTest
+from motion_state_test import MotionStateTest
+from toolchange_state_test import ToolchangeStateTest
+from ifs_lifecycle_test import IfsLifecycleTest
 from filament_test import FilamentTest
 from restore_test import RestoreTest
 from resonance_test import ResonanceTest
@@ -66,6 +69,9 @@ GROUPS = (
     ("mesh_calibration", MeshCalibrationTest),
     ("md5", Md5Test),
     ("movement", MovementTest),
+    ("motion_state", MotionStateTest),
+    ("toolchange_state", ToolchangeStateTest),
+    ("ifs_lifecycle", IfsLifecycleTest),
     ("filament", FilamentTest),
     ("restore", RestoreTest),
     ("resonance", ResonanceTest),

@@ -3,11 +3,13 @@ import importlib
 import json
 import sys
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from harness import DEPS, KlipperHost, MatrixCase
+from dock_motion_model import DockMotionModel
 
 
 class ModuleColorTest(MatrixCase):
@@ -50,6 +52,8 @@ class ModuleColorTest(MatrixCase):
                             self.check_ifs(host, cfg, color, package, module_path, work)
                     else:
                         self.check_c5(host, color)
+                        if not self.screen:
+                            self.check_dock_lifecycle(host, cfg, directory, color, work)
         finally:
             for name in tuple(sys.modules):
                 if name == package.__name__ or name.startswith(package.__name__ + "."):
@@ -251,3 +255,96 @@ class ModuleColorTest(MatrixCase):
         reason = "Ошибка датчиков T2" if self.lang == "ru" else "Tool T2 sensor error"
         with self.assertRaisesRegex(host.command_error, reason):
             color._check_dock_seated(command, 0)
+
+    def check_dock_lifecycle(self, host, cfg, directory, color, work):
+        # Калибровочные данные тестового принтера; координаты доков различны.
+        docks = [(290., y) for y in (40., 100., 160., 220.)]
+        calibration = {"z_station_pos": -1.78}
+        for tool, (x, y) in enumerate(docks):
+            suffix = "" if tool == 0 else str(tool)
+            calibration.update({f"x_check_pos{suffix}": x, f"y_check_pos{suffix}": y,
+                                f"t{tool}_offset_x": 0., f"t{tool}_offset_y": 0.,
+                                f"t{tool}_offset_z": -1.78})
+        (work / "extruder.json").write_text(json.dumps(calibration))
+        (work / "zoffset.json").write_text(json.dumps(
+            {f"z_offset_t{tool + 1}": 0. for tool in range(4)}))
+
+        # Реальный макрос быстрого offset и его штатный обработчик.
+        # Остальные макросы остаются в отдельных цепочках toolchange_state.
+        selected = deepcopy(cfg)
+        for section in selected.sections():
+            if section not in ("printer", "gcode_move", "gcode_macro _SET_GCODE_OFFSET_FAST",
+                               "gcode_macro SET_GCODE_OFFSET"):
+                selected.remove_section(section)
+        host.load_macros(selected)
+        host.rendered = self.rendered
+        host.chained = self.chained
+        host.status["toolhead"] = {}
+        m = SimpleNamespace(host=host, config=cfg, printer=host.status)
+        model = DockMotionModel(m, directory, docks)
+        move = model.gcode_move
+        color.toolhead = model
+        color.gcode_move = move
+        color.macro_obj = None
+        color.home_objs = [SimpleNamespace(get_status=lambda _, i=i: {"state": model.home[i]})
+                           for i in range(4)]
+        color.grab_objs = [SimpleNamespace(get_status=lambda _, i=i: {"state": model.grab[i]})
+                           for i in range(4)]
+        color.retry = 2
+        host.is_shutdown = lambda: False
+        dispatch = host.dispatch
+        for name in ("MOTOR_GRAB", "MOTOR_GRAB2", "MOTOR_RELEASE", "MOTOR_STOP"):
+            dispatch.register_command(name, model.motor)
+        dispatch.register_command("M400", lambda gcmd: None)
+        dispatch.register_command("SET_VELOCITY_LIMIT", lambda gcmd: model.status.update(
+            max_accel=gcmd.get_float("ACCEL")))
+        host.execute("G90\nG92 E7\nG91\nM83")
+        self.assertEqual(color.get_status(0)["active_tool_id"], -1)
+
+        # Первый захват не удался: реальная логика должна отпустить защёлку
+        # и повторить, а следующие инструменты автоматически парковать.
+        model.fail_grab = 1
+        for tool in range(4):
+            host.execute(f"_T_IN T={tool}")
+            self.assertEqual(color.get_status(0)["active_tool_id"], tool)
+            self.assertEqual(model.latched, tool)
+            self.assertEqual(model.home.count("RELEASED"), 1)
+            self.assertEqual(model.grab.count("PRESSED"), 1)
+            self.assertFalse(move.get_status()["absolute_coordinates"])
+            self.assertFalse(move.get_status()["absolute_extrude"])
+            self.assertAlmostEqual(move.get_status()["gcode_position"][3], 7.)
+            self.assertAlmostEqual(move.get_status()["homing_origin"][2], color.plate_z,
+                                   places=3)
+            self.assertEqual(model.status["max_accel"], color.t_end_accel)
+            # Повторный выбор уже установленной головы не должен двигать её.
+            events, moves = len(model.events), len(model.moves)
+            host.execute(f"_T_IN T={tool}")
+            self.assertEqual((len(model.events), len(model.moves)), (events, moves))
+        self.assertEqual(model.events,
+                         [("grab", 0), ("release", 0), ("grab", 0),
+                          ("release", 0), ("grab", 1), ("release", 1),
+                          ("grab", 2), ("release", 2), ("grab", 3)])
+        host.execute("_T_OUT NO_Z=0")
+        self.assertEqual(color.get_status(0)["active_tool_id"], -1)
+        self.assertIsNone(model.latched)
+        self.assertEqual(model.home, ["PRESSED"] * 4)
+        self.assertEqual(model.grab, ["RELEASED"] * 4)
+        self.assertAlmostEqual(move.get_status()["homing_origin"][2], 0.)
+
+        # Датчик после открытия защёлки неисправен. Повторять выгрузку
+        # или брать другую голову при неопределённом состоянии нельзя.
+        host.execute("_T_IN T=0")
+        model.fail_release = True
+        events = len(model.events)
+        reason = "Ошибка T_OUT" if self.lang == "ru" else "T_OUT error"
+        with self.assertRaisesRegex(host.command_error, reason):
+            self.command(host, "_T_OUT")
+        self.assertEqual(model.events[events:], [("release", 0)])
+        self.assertEqual(color.get_status(0)["active_tool_id"], -2)
+        self.assertFalse(move.get_status()["absolute_coordinates"])
+        self.assertEqual(model.status["max_accel"], color.t_end_accel)
+        events, moves = len(model.events), len(model.moves)
+        reason = "Каретка занята" if self.lang == "ru" else "Carriage is busy"
+        with self.assertRaisesRegex(host.command_error, reason):
+            self.command(host, "_T_IN", T=1, SILENT=0)
+        self.assertEqual((len(model.events), len(model.moves)), (events, moves))
