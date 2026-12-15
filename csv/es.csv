@@ -489,3 +489,11 @@ Invalid chamber temperature:;Temperatura de cámara no válida:
 No valid probe points in bed mesh;No hay puntos de sondeo válidos en la malla de la cama
 open;abierto
 No active tool;No hay herramienta activa
+AD5X purge volume test;Prueba de volumen de purga de AD5X
+Stop the print before calibration;Detén la impresión antes de calibrar
+IFS and USE_TRASH_ON_PRINT=0 are required;Se requieren IFS y USE_TRASH_ON_PRINT=0
+Specify two different physical slots;Indica dos ranuras físicas distintas
+STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP debe estar entre 1 y 30 mm3 y COUNT entre 1 y 12
+Home all axes and load a bed mesh;Lleva todos los ejes a origen y carga una malla de la cama
+Clear the X and Y offsets;Restablece los desplazamientos de X e Y
+Dots are numbered from left to right. Multiply the first clean dot number by;Los puntos se cuentan de izquierda a derecha. Multiplica el número del primer punto de color puro por

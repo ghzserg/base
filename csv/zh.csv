@@ -489,3 +489,11 @@ Invalid chamber temperature:;无效的腔体温度：
 No valid probe points in bed mesh;热床网格中没有有效的探测点
 open;未触发
 No active tool;没有活动工具
+AD5X purge volume test;AD5X 冲刷体积测试
+Stop the print before calibration;校准前请停止打印
+IFS and USE_TRASH_ON_PRINT=0 are required;需要启用 IFS，并设置 USE_TRASH_ON_PRINT=0
+Specify two different physical slots;请指定两个不同的实体料槽
+STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP 必须为 1 至 30 mm3，COUNT 必须为 1 至 12
+Home all axes and load a bed mesh;请将所有轴归零并加载热床网格
+Clear the X and Y offsets;请清除 X 和 Y 偏移
+Dots are numbered from left to right. Multiply the first clean dot number by;从左到右数点。第一个完全变为新颜色的点的序号 ×

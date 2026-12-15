@@ -489,3 +489,11 @@ Invalid chamber temperature:;Neplatná teplota komory:
 No valid probe points in bed mesh;V mapě podložky nejsou platné měřicí body
 open;rozepnutý
 No active tool;Žádný aktivní nástroj
+AD5X purge volume test;Test objemu proplachu AD5X
+Stop the print before calibration;Před kalibrací zastavte tisk
+IFS and USE_TRASH_ON_PRINT=0 are required;Je vyžadován IFS a USE_TRASH_ON_PRINT=0
+Specify two different physical slots;Zadejte dva různé fyzické sloty
+STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP musí být 1 až 30 mm3 a COUNT 1 až 12
+Home all axes and load a bed mesh;Najeďte do výchozí polohy všech os a načtěte mapu podložky
+Clear the X and Y offsets;Vynulujte posuny os X a Y
+Dots are numbered from left to right. Multiply the first clean dot number by;Body se počítají zleva doprava. Číslo prvního bodu s čistou barvou vynásobte hodnotou
