@@ -121,6 +121,16 @@ class KlipperHost:
                     if key == "gcode" or key.endswith("_gcode"):
                         engine.load_template(wrapper, key)
 
+    def set_variable(self, name, variable, value):
+        section = "gcode_macro " + name
+        macro = self.objects[section]
+        params = {"MACRO": name, "VARIABLE": variable, "VALUE": value}
+        line = f"SET_GCODE_VARIABLE MACRO={name} VARIABLE={variable} VALUE={value}"
+        command = self.gcode.GCodeCommand(
+            self.dispatch, "SET_GCODE_VARIABLE", line, params, False)
+        macro.cmd_SET_GCODE_VARIABLE(command)
+        self.status[section] = macro.variables
+
     def render(self, name, params):
         macro = self.objects["gcode_macro " + name]
         params = {key: str(value) for key, value in params.items()}
@@ -408,8 +418,17 @@ class Regression(unittest.TestCase):
             self.assertEqual(includes.count("./mod/" + name), int(bool(selected)), name)
         for path in ("./mod_data/user.cfg", "./mod_data/plugins.cfg"):
             self.assertEqual(includes.count(path), 1)
+        mode = "./mod/mod.cfg" if screen else "./mod/display_off.cfg"
+        hardware = "printer.motor.cfg" if tree.profile.repo == "z_c5pro" else "printer.base.cfg"
+        self.assertLess(includes.index(hardware), includes.index(mode))
+        self.assertLess(includes.index(mode), includes.index("./mod_data/plugins.cfg"))
         self.assertLess(includes.index("./mod_data/plugins.cfg"),
                         includes.index("./mod_data/user.cfg"))
+        if new or ad5m:
+            klipper = "./mod/klippernew.cfg" if new else "./mod/klipper11.cfg"
+            self.assertLess(includes.index(hardware), includes.index(klipper))
+            self.assertLess(includes.index(klipper), includes.index(mode))
+        self.assertNotIn("./mod/klipper13.cfg", includes)
         if new or not ad5m:
             self.assertIn("minimum_cruise_ratio:", tree.hardware.read_text())
             self.assertNotIn("max_accel_to_decel:", tree.hardware.read_text())
@@ -435,14 +454,28 @@ class Regression(unittest.TestCase):
         self.assertIn("SET_GCODE_VARIABLE MACRO=_START_PRINT VARIABLE=zextruder_temp VALUE=210.0", start)
         self.assertIn("SET_GCODE_VARIABLE MACRO=_START_PRINT VARIABLE=zforce_kamp VALUE=True", start)
         self.assertLess(start.index("_START_PRINT"), start.index("_USER_START_PRINT"))
-        p["gcode_macro _START_PRINT"].update(zbed_temp=60.0, zextruder_temp=210.0,
-                                             zforce_kamp=True)
+        # Исполняем реальные присваивания из START_PRINT до вызова _START_PRINT.
+        for line in start[:start.index("_START_PRINT")]:
+            match = re.fullmatch(
+                r"SET_GCODE_VARIABLE MACRO=_START_PRINT VARIABLE=(\w+) VALUE=(.*)",
+                line)
+            if match:
+                m.host.set_variable("_START_PRINT", *match.groups())
+        values = p["gcode_macro _START_PRINT"]
+        self.assertEqual(values["zbed_temp"], 60.0)
+        self.assertEqual(values["zextruder_temp"], 210.0)
+        self.assertIs(values["zforce_kamp"], True)
+        with self.assertRaises(m.error):
+            m.host.set_variable("_START_PRINT", "zbed_temp", "not_a_literal")
+        with self.assertRaises(m.error):
+            m.host.set_variable("_START_PRINT", "unknown_variable", "1")
+        self.assertEqual(p["gcode_macro _START_PRINT"], values)
         main = m.render("_START_PRINT")
         wait = next(line for line in main if line.startswith("_WAIT_TEMP "))
         self.assertLess(main.index("M140 S60.0"), main.index(wait))
         self.assertLess(main.index(wait), main.index("_RESTORE_MOTION_LIMITS"))
         self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0", m.render("_START_MESH"))
-        p["gcode_macro _START_PRINT"]["zforce_kamp"] = False
+        m.host.set_variable("_START_PRINT", "zforce_kamp", "False")
         heating = m.render("_WAIT_TEMP", BED_TEMP=60, EXTRUDER_TEMP=210, T=0)
         bed = "TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=57.0 MAXIMUM=63.0"
         hotend = "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=208.0 MAXIMUM=212.0"
@@ -543,12 +576,36 @@ class Regression(unittest.TestCase):
                     self.check_links(tree)
                     tree.set_mode(screen, new, profile.motion)
                     self.check_mode(tree, screen, new, profile.motion)
-                    # Проверка смены режима на уже настроенном принтере и обратно.
+                    # Меняем каждый параметр отдельно, затем все вместе и обратно.
                     other_motion = 1 - profile.motion if profile.repo == "z_ff5m" else 0
-                    tree.set_mode(not screen, not new, other_motion)
-                    self.check_mode(tree, not screen, not new, other_motion)
+                    modes = [(not screen, new, profile.motion),
+                             (screen, not new, profile.motion)]
+                    if profile.repo == "z_ff5m":
+                        modes.append((screen, new, other_motion))
+                    modes.append((not screen, not new, other_motion))
+                    for mode in modes:
+                        with self.subTest(transition=mode):
+                            tree.set_mode(*mode)
+                            self.check_mode(tree, *mode)
+                            self.check_links(tree)
+                            tree.set_mode(screen, new, profile.motion)
+                            self.check_mode(tree, screen, new, profile.motion)
+                    # Восстановление после обновления со старыми include и дублями.
+                    contents = tree.printer.read_text()
+                    if new:
+                        contents = contents.replace("./mod/klippernew.cfg",
+                                                    "./mod/klipper13.cfg")
+                    contents += ("[include ./mod_data/user.cfg]\n"
+                                 "[include ./mod_data/plugins.cfg]\n")
+                    tree.printer.write_text(contents)
                     tree.set_mode(screen, new, profile.motion)
                     self.check_mode(tree, screen, new, profile.motion)
+                    # Повторный выбор ссылок должен исправлять устаревшую цель.
+                    link = tree.mod / "base.cfg"
+                    link.unlink()
+                    link.symlink_to(tree.translated / "base_mod.cfg")
+                    tree.create_links()
+                    self.check_links(tree)
                     before = tree.printer.read_bytes(), tree.hardware.read_bytes()
                     tree.set_mode(screen, new, profile.motion)
                     self.assertEqual(before, (tree.printer.read_bytes(),

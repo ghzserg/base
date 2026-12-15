@@ -64,23 +64,25 @@ jobs:
             /moonraker.conf
             /translate/en/
             /translate/ru/
-      - uses: actions/checkout@v4
-        with:
-          repository: ghzserg/FF
-          ref: main
-          path: .test-deps/FF
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /stock/opt/klipper/klippy/configfile.py
-            /stock/opt/klipper/klippy/gcode.py
-            /stock/opt/klipper/klippy/extras/gcode_macro.py
-            /stock5x/usr/prog/klipper/klippy/configfile.py
-            /stock5x/usr/prog/klipper/klippy/gcode.py
-            /stock5x/usr/prog/klipper/klippy/extras/gcode_macro.py
-            /stockc5pro/usr/prog/klipper/klippy/configfile.py
-            /stockc5pro/usr/prog/klipper/klippy/gcode.py
-            /stockc5pro/usr/prog/klipper/klippy/extras/gcode_macro.py
+      # В FF есть gitlink без .gitmodules; actions/checkout падает при очистке авторизации.
+      - name: Получение родных Klipper из FF
+        shell: bash
+        run: |
+          dir=.test-deps/FF
+          git init "$dir"
+          git -C "$dir" remote add origin https://github.com/ghzserg/FF.git
+          git -C "$dir" sparse-checkout set --no-cone \
+            '/stock/opt/klipper/klippy/configfile.py' \
+            '/stock/opt/klipper/klippy/gcode.py' \
+            '/stock/opt/klipper/klippy/extras/gcode_macro.py' \
+            '/stock5x/usr/prog/klipper/klippy/configfile.py' \
+            '/stock5x/usr/prog/klipper/klippy/gcode.py' \
+            '/stock5x/usr/prog/klipper/klippy/extras/gcode_macro.py' \
+            '/stockc5pro/usr/prog/klipper/klippy/configfile.py' \
+            '/stockc5pro/usr/prog/klipper/klippy/gcode.py' \
+            '/stockc5pro/usr/prog/klipper/klippy/extras/gcode_macro.py'
+          git -C "$dir" fetch --no-tags --depth=1 --filter=blob:none --no-recurse-submodules origin main
+          git -C "$dir" checkout --detach FETCH_HEAD
       - uses: actions/checkout@v4
         with:
           repository: ghzserg/zmod_klipper
