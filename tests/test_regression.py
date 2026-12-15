@@ -34,6 +34,7 @@ from filament_test import FilamentTest
 from restore_test import RestoreTest
 from resonance_test import ResonanceTest
 from print_entry_test import PrintEntryTest
+from historical_test import HistoricalTest
 
 
 GROUPS = (
@@ -58,6 +59,7 @@ GROUPS = (
     ("restore", RestoreTest),
     ("resonance", ResonanceTest),
     ("print_entry", PrintEntryTest),
+    ("historical", HistoricalTest),
 )
 
 

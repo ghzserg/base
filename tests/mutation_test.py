@@ -1,0 +1,139 @@
+"""Мутационное тестирование: исходный код → дефект → исходный код."""
+import argparse
+import configparser
+import io
+import logging
+import os
+import sys
+import tempfile
+import traceback
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from harness import MatrixContext, PROFILES
+from historical_test import ContractViolation, HistoricalTest, MUTATIONS, mutate_config
+
+
+class MutationMechanismTest(unittest.TestCase):
+    def test_exact_replacement(self):
+        mutation = MUTATIONS[0]
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg[mutation.section] = {"gcode": mutation.fixed}
+        mutate_config(cfg, mutation)
+        self.assertEqual(cfg.get(mutation.section, "gcode"), mutation.faulty)
+        with self.assertRaises(ValueError):
+            mutate_config(cfg, mutation)
+
+    def test_reject_ambiguous_replacement(self):
+        mutation = MUTATIONS[0]
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg[mutation.section] = {"gcode": mutation.fixed + "\n" + mutation.fixed}
+        with self.assertRaisesRegex(ValueError, "найдено 2"):
+            mutate_config(cfg, mutation)
+        self.assertEqual(cfg.get(mutation.section, "gcode"),
+                         mutation.fixed + "\n" + mutation.fixed)
+
+    def test_reject_noop(self):
+        mutation = replace(MUTATIONS[0], faulty=MUTATIONS[0].fixed)
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg[mutation.section] = {"gcode": mutation.fixed}
+        with self.assertRaisesRegex(ValueError, "код не изменён"):
+            mutate_config(cfg, mutation)
+
+    def test_replace_one_occurrence(self):
+        mutation = replace(MUTATIONS[0], fixed="A\nB", faulty="C\nD",
+                           occurrences=2, index=1)
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg[mutation.section] = {"gcode": "A\n B\nA\n B"}
+        mutate_config(cfg, mutation)
+        self.assertEqual(cfg.get(mutation.section, "gcode"), "A\n B\nC\nD")
+
+
+def evaluate(context, spec, mutation=None):
+    profile = next(p for p in PROFILES if p.name == spec.profile)
+    # Минимальное воспроизведение исторической ошибки; обычный historical
+    # дополнительно проверяет контракт во всех применимых режимах.
+    case = HistoricalTest(context, profile, "en", spec.screen, False)
+    output = io.StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setLevel(logging.WARNING)
+    root = logging.getLogger()
+    root.addHandler(handler)
+    status, detail = "PASS", ""
+    try:
+        case.run_contract(spec.check, mutation)
+    except ContractViolation as error:
+        status, detail = ("EXPECTED" if error.code == spec.expected else "OTHER_FAILURE"), str(error)
+    except Exception:
+        status, detail = "ERROR", traceback.format_exc()
+    finally:
+        root.removeHandler(handler)
+        handler.close()
+    if output.getvalue():
+        return "ERROR", detail + "\nНеожиданный лог:\n" + output.getvalue()
+    return status, detail
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mutations", nargs="*", help="Имена выбранных мутаций")
+    args = parser.parse_args()
+    selected = set(args.mutations)
+    unknown = selected - {spec.name for spec in MUTATIONS}
+    if unknown:
+        parser.error("Неизвестные мутации: " + ", ".join(sorted(unknown)))
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(MutationMechanismTest)
+    if not unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite).wasSuccessful():
+        return 1
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="zmod-mutation-") as work:
+        context = MatrixContext(Path(work))
+        for spec in MUTATIONS:
+            if selected and spec.name not in selected:
+                continue
+            print(f"\n=== {spec.name} / {spec.source} / {spec.profile} ===", flush=True)
+            baseline, detail = evaluate(context, spec)
+            print(f"BASELINE: {baseline} {detail}", flush=True)
+            if baseline != "PASS":
+                rows.append((spec, "BASELINE_FAIL", detail))
+                continue
+            changed, detail = evaluate(context, spec, spec)
+            print(f"MUTANT: {changed} {detail}", flush=True)
+            recovery, recovery_detail = evaluate(context, spec)
+            print(f"RECOVERY: {recovery} {recovery_detail}", flush=True)
+            if recovery != "PASS":
+                rows.append((spec, "RECOVERY_FAIL", recovery_detail))
+            elif changed == "EXPECTED":
+                rows.append((spec, "KILLED", detail))
+            elif changed == "PASS":
+                rows.append((spec, "SURVIVED", "Контракт не обнаружил изменение"))
+            else:
+                rows.append((spec, "INVALID", detail))
+    counts = {status: sum(value == status for _, value, _ in rows)
+              for status in ("KILLED", "SURVIVED", "INVALID", "BASELINE_FAIL", "RECOVERY_FAIL")}
+    measured = counts["KILLED"] + counts["SURVIVED"]
+    report = ["## Мутационные тесты Z-Mod", "",
+              " | ".join(f"{key}: {value}" for key, value in counts.items()), "",
+              f"Подтверждённое обнаружение: {counts['KILLED']}/{measured} применимых измерений."
+              if measured else "Нет валидных измерений.", "",
+              "| Мутация | Источник | Профиль | Результат | Контракт |",
+              "|---|---|---|---|---|"]
+    for spec, status, detail in rows:
+        report.append(f"| {spec.name} | {spec.source} | {spec.profile} | {status} | {spec.expected} |")
+    for spec, status, detail in rows:
+        if status != "KILLED":
+            report.extend(["", f"### {spec.name}: {status}", "", "~~~text", detail, "~~~"])
+    text = "\n".join(report) + "\n"
+    print(text, flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as output:
+            output.write(text)
+    # SURVIVED требует усиления теста либо доказательства эквивалентности;
+    # ошибки стенда и неудачный baseline не увеличивают показатель.
+    return int(not rows or counts["KILLED"] != len(rows))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

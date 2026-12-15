@@ -1,0 +1,29 @@
+name: Регрессионные тесты Z-Mod — MUTATION
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**.cfg'
+      - 'csv/**'
+      - 'tests/historical_test.py'
+      - 'tests/mutation_test.py'
+      - 'tests/harness.py'
+      - '.github/actions/regression-setup/**'
+      - '.github/workflows/regression-mutation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/regression-setup
+        id: setup
+      - run: python tests/mutation_test.py
+        env:
+          ZMOD_GENERATOR_PYTHON: ${{ steps.setup.outputs.generator-python }}
