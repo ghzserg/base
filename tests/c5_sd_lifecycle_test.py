@@ -114,13 +114,36 @@ class C5SdLifecycleTest(MatrixCase):
         dispatch.get_mutex().test = lambda: False
 
         marks, responses, counts = [], [], []
+        motor_pins = {}
         dispatch.register_output_handler(responses.append)
 
         def hardware(gcmd):
             name = gcmd.get_command()
             args = gcmd.get_command_parameters()
-            if name in ("MOTOR_GRAB", "MOTOR_GRAB2", "MOTOR_RELEASE", "MOTOR_STOP"):
-                model.motor(gcmd)
+            if name == "SET_PIN":
+                pin = gcmd.get("PIN")
+                self.assertIn(pin, ("A4988_REF", "enable_gear_stepper"))
+                motor_pins[pin] = gcmd.get_float("VALUE", minval=0., maxval=1.)
+            elif name == "MANUAL_STEPPER":
+                # MOTOR_GRAB/RELEASE и STEPPER_LOCK/UNLOCK исполняются
+                # из printer.motor.cfg. Механика меняет датчики только
+                # при команде реальному gear_stepper.
+                self.assertEqual(gcmd.get("STEPPER"), "gear_stepper")
+                self.assertEqual(gcmd.get_int("ENABLE"), 1)
+                self.assertEqual(gcmd.get_float("SET_POSITION"), 0.)
+                distance = gcmd.get_float("MOVE")
+                if distance < 0:
+                    self.assertEqual(gcmd.get_int("STOP_ON_ENDSTOP"), 1)
+                    self.assertAlmostEqual(motor_pins["A4988_REF"], .35)
+                    action = "MOTOR_RELEASE"
+                elif distance == .07:
+                    self.assertAlmostEqual(motor_pins["A4988_REF"], .25)
+                    action = "MOTOR_GRAB"
+                else:
+                    self.assertAlmostEqual(distance, .03)
+                    self.assertAlmostEqual(motor_pins["A4988_REF"], .25)
+                    action = "MOTOR_GRAB2"
+                model.motor(SimpleNamespace(get_command=lambda: action))
                 tool = model.latched
                 model.status["extruder"] = ("" if tool is None else
                                            "extruder" if tool == 0 else f"extruder{tool}")
@@ -154,7 +177,7 @@ class C5SdLifecycleTest(MatrixCase):
                 marks.append((gcmd.get_int("ID"), tuple(move.get_status()["gcode_position"]),
                               color.get_status(clock.now)["active_tool_id"], sd.file_position))
 
-        for name in ("MOTOR_GRAB", "MOTOR_GRAB2", "MOTOR_RELEASE", "MOTOR_STOP",
+        for name in ("SET_PIN", "MANUAL_STEPPER",
                      "RESPOND", "M400", "M104", "M140", "SET_HEATER_TEMPERATURE",
                      "TEMPERATURE_WAIT", "_SET_FILAMENT_SENSOR", "RESET_FILAMENT_SENSOR",
                      "SET_VELOCITY_LIMIT", "SET_FAN_SPEED", "SET_IDLE_TIMEOUT",
