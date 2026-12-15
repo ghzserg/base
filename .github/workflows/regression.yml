@@ -1,0 +1,71 @@
+name: Регрессионные тесты Z-Mod
+on:
+  pull_request:
+    paths:
+      - '**.cfg'
+      - 'csv/**'
+      - 'tests/**'
+      - '.github/workflows/regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/z_ff5m
+          ref: '1.7'
+          path: .test-deps/z_ff5m
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.shell/0.sh
+            /.shell/fix_config.sh
+            /KAMP/
+            /shell.cfg
+            /moonraker.conf
+            /translate/en/
+            /translate/ru/
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/z_ad5x
+          ref: '1.7'
+          path: .test-deps/z_ad5x
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.shell/0.sh
+            /.shell/fix_config.sh
+            /KAMP/
+            /shell.cfg
+            /moonraker.conf
+            /translate/en/
+            /translate/ru/
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/z_c5pro
+          ref: '1.7'
+          path: .test-deps/z_c5pro
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.shell/0.sh
+            /.shell/fix_config.sh
+            /KAMP/
+            /shell.cfg
+            /moonraker.conf
+            /translate/en/
+            /translate/ru/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'Jinja2==3.1.6'
+      - run: python tests/test_regression.py
