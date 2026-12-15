@@ -1,14 +1,18 @@
 """Последовательный запуск регрессионных тестов Z-Mod."""
+import argparse
 import io
 import itertools
 import logging
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from harness import LANGS, PROFILES, MatrixContext
+from harness import BASE, DEPS, GENERATOR_PYTHON, LANGS, PROFILES, MatrixContext
+from regression_matrix import (REDUCIBLE, Observation, build_groups, case_id,
+                               group_key, plan, read_matrix, resolve, source_key, write_matrix)
 from config_test import ConfigTest
 from macros_test import MacrosTest
 from start_print_test import StartPrintTest
@@ -38,14 +42,22 @@ GROUPS = (
 
 
 class RegressionResult(unittest.TextTestResult):
+    observe = False
+
     def startTest(self, test):
         super().startTest(test)
         self.log_output = io.StringIO()
         self.log_handler = logging.StreamHandler(self.log_output)
         self.log_handler.setLevel(logging.WARNING)
         logging.getLogger().addHandler(self.log_handler)
+        if self.observe:
+            test.observation = Observation(test)
+            test.observation.start()
 
     def stopTest(self, test):
+        if test.observation is not None:
+            test.observation.stop()
+            test.observation = None
         logging.getLogger().removeHandler(self.log_handler)
         if self.log_output.getvalue():
             self.stream.writeln(self.log_output.getvalue())
@@ -63,39 +75,85 @@ class RegressionResult(unittest.TextTestResult):
         key = (test.profile.name, test.lang, test.screen, test.new)
         test.context.rendered.setdefault(key, set()).update(test.rendered)
         test.context.chained.setdefault(key, set()).update(test.chained)
+        if test.observation is not None:
+            self.signatures[case_id(test)] = test.observation.finish(test)
         super().addSuccess(test)
 
 
+def run_cases(tests, observe):
+    class Result(RegressionResult):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.observe = observe
+            self.signatures = {}
+
+    return unittest.TextTestRunner(
+        stream=sys.stdout, verbosity=2, resultclass=Result).run(unittest.TestSuite(tests))
+
+
 def main():
-    selected = set(sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--full", action="store_true", help="все сочетания, анализ эквивалентности")
+    modes.add_argument("--fast", action="store_true", help="проверенная матрица (по умолчанию)")
+    parser.add_argument("--write-matrix", action="store_true", help="сохранить результат FULL")
+    parser.add_argument("--matrix", type=Path, default=BASE / "tests/coverage_matrix.json")
+    parser.add_argument("groups", nargs="*")
+    args = parser.parse_args()
+    selected = set(args.groups)
     unknown = selected - {name for name, _ in GROUPS}
     if unknown:
-        print("Неизвестные группы: " + ", ".join(sorted(unknown)), file=sys.stderr)
-        return 2
+        parser.error("Неизвестные группы: " + ", ".join(sorted(unknown)))
+    if args.write_matrix and (not args.full or selected or set(LANGS) != {"en", "ru"}
+                              or len(LANGS) != 2):
+        parser.error("Запись матрицы разрешена только после полного FULL на EN/RU")
     matrix = list(itertools.product(PROFILES, LANGS, (True, False), (False, True)))
     if not matrix:
         raise RuntimeError("Пустая матрица")
+    stored = {} if args.full else read_matrix(args.matrix)
+    learned = {}
     rows = []
     failed = False
     with tempfile.TemporaryDirectory(prefix="zmod-regression-") as path:
         context = MatrixContext(Path(path))
+        generator_version = subprocess.check_output(
+            [GENERATOR_PYTHON, "--version"], text=True).strip()
+        common = source_key(BASE, DEPS, context.revisions, generator_version)
         for name, case in GROUPS:
             if selected and name not in selected:
                 continue
             print(f"\n=== {name} ===", flush=True)
-            suite = unittest.TestSuite(
-                case(context, *mode, scenario, variables)
-                for mode in matrix for scenario, variables in case.SCENARIOS)
-            result = unittest.TextTestRunner(
-                stream=sys.stdout, verbosity=2, resultclass=RegressionResult).run(suite)
-            errors = len(result.errors)
-            failures = len(result.failures)
-            skipped = len(result.skipped)
-            passed = result.testsRun - errors - failures - skipped
-            status = "PASS" if result.wasSuccessful() and passed else (
-                "SKIP" if result.wasSuccessful() else "FAIL")
-            failed |= not result.wasSuccessful()
-            rows.append((name, status, passed, failures, errors, skipped))
+            tests = [case(context, *mode, scenario, variables)
+                     for mode in matrix for scenario, variables in case.SCENARIOS]
+            fingerprint = group_key(common, case)
+            observe = name in REDUCIBLE
+            chosen, omitted = plan(tests, stored.get(name, {}), fingerprint) if observe else (tests, {})
+            if len({case_id(test) for test in tests}) != len(tests):
+                raise ValueError(f"Дубли сценариев: {name}")
+            result = run_cases(chosen, observe)
+            results = [result]
+            verified, remaining = resolve(omitted, result.signatures)
+            equivalent = len(verified)
+            for test in verified:
+                print(f"{test} ... EQUIVALENT", flush=True)
+            if remaining:
+                print(f"{name}: изменился отпечаток представителя — проверка остальных сочетаний",
+                      flush=True)
+                results.append(run_cases(remaining, observe))
+            errors = sum(len(item.errors) for item in results)
+            failures = sum(len(item.failures) for item in results)
+            skipped = sum(len(item.skipped) for item in results)
+            passed = sum(item.testsRun for item in results) - errors - failures - skipped
+            successful = all(item.wasSuccessful() for item in results)
+            status = "PASS" if successful and passed else ("SKIP" if successful else "FAIL")
+            failed |= not successful
+            if passed + errors + failures + skipped + equivalent != len(tests):
+                raise AssertionError(f"Неполный учёт сценариев: {name}")
+            rows.append((name, status, passed, failures, errors, skipped, equivalent))
+            if observe and successful and not omitted:
+                buckets = build_groups(tests, result.signatures)
+                learned[name] = {"fingerprint": fingerprint, "buckets": buckets}
+                print(f"{name}: выполнено {len(tests)}, потенциальный FAST {len(buckets)}", flush=True)
         # Учёт по каждому сочетанию, а не только объединение имён макросов.
         coverage = {}
         for key, names in context.inventory.items():
@@ -108,13 +166,13 @@ def main():
                 counts[2] += chained
                 counts[3] += rendered or chained
     print("\n=== Итог регрессионных тестов ===", flush=True)
-    table = ["| Группа | Статус | PASS | FAIL | ERROR | SKIP |",
-             "|---|---|---:|---:|---:|---:|"]
+    table = ["| Группа | Статус | PASS | FAIL | ERROR | SKIP | EQUIVALENT |",
+             "|---|---|---:|---:|---:|---:|---:|"]
     for row in rows:
         table.append("| " + " | ".join(map(str, row)) + " |")
     table.append("| **Всего** | " + ("FAIL" if failed else (
         "PASS" if any(row[2] for row in rows) else "SKIP")) + " | "
-                 + " | ".join(str(sum(row[i] for row in rows)) for i in range(2, 6))
+                 + " | ".join(str(sum(row[i] for row in rows)) for i in range(2, 7))
                  + " |")
     report = "\n".join(table) + "\n"
     if coverage:
@@ -129,12 +187,19 @@ def main():
                    "|---|---:|---:|---:|---:|\n")
         for name, counts in sorted(coverage.items()):
             report += "| `" + name + "` | " + " | ".join(map(str, counts)) + " |\n"
-        report += "\nТолько успешные сценарии. Числа — количество сочетаний, а не покрытие ветвей.\n"
+        report += "\nТолько реально выполненные успешные сценарии. EQUIVALENT не считается покрытием.\n"
     print(report, flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as output:
             output.write("## Регрессионные тесты Z-Mod\n\n" + report)
+    if args.full and not failed:
+        reduction = sum(sum(len(bucket["members"]) - 1 for bucket in entry["buckets"])
+                        for entry in learned.values())
+        print(f"FULL: потенциально исключаемых повторов: {reduction}", flush=True)
+        if args.write_matrix:
+            write_matrix(args.matrix, learned, context.revisions)
+            print(f"Матрица сохранена: {args.matrix}", flush=True)
     return int(failed)
 
 

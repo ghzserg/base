@@ -1,5 +1,6 @@
 """Общий стенд регрессионных тестов Z-Mod."""
 import configparser
+import hashlib
 import importlib.util
 import logging
 import os
@@ -476,6 +477,7 @@ class MatrixContext:
         self.rendered = {}
         self.chained = {}
         self.compiled_templates = defaultdict(dict)
+        self.revisions = {}
         for repo in FAMILIES:
             path = DEPS / repo
             if not (path / ".shell/fix_config.sh").is_file():
@@ -485,6 +487,7 @@ class MatrixContext:
             revision = path / ".source-revision"
             sha = (revision.read_text().strip() if revision.is_file()
                    else run(["git", "rev-parse", "HEAD"], cwd=path))
+            self.revisions[repo] = sha
             print(f"{repo}: {sha}", flush=True)
         for profile in PROFILES:
             for new in (False, True):
@@ -519,6 +522,7 @@ class MatrixCase(unittest.TestCase):
         self.save_variables = deepcopy(save_variables or {})
         self.rendered = set()
         self.chained = set()
+        self.observation = None
         self.context = context
         self.profile = profile
         self.lang = lang
@@ -540,6 +544,8 @@ class MatrixCase(unittest.TestCase):
                        + r":gcode': .*CommandError: " + pattern)
         else:
             pattern = "^" + pattern
+        if self.observation is not None:
+            self.observation.add("expected_error", macro, reason)
         with self.assertLogs(level=logging.WARNING) as log:
             try:
                 with self.assertRaisesRegex(error, pattern):
@@ -565,4 +571,9 @@ class MatrixCase(unittest.TestCase):
         m.variables.update(deepcopy(self.save_variables))
         m.host.rendered = self.rendered
         m.host.chained = self.chained
+        if self.observation is not None:
+            self.observation.add("runtime", [
+                hashlib.sha256((directory / filename).read_bytes()).hexdigest()
+                for filename in ("configfile.py", "gcode.py", "extras/gcode_macro.py")])
+            self.observation.attach(m)
         return m

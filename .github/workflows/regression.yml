@@ -1,11 +1,13 @@
-name: Регрессионные тесты Z-Mod
+name: Регрессионные тесты Z-Mod — FAST
 on:
   pull_request:
     paths:
       - '**.cfg'
       - 'csv/**'
       - 'tests/**'
-      - '.github/workflows/regression.yml'
+      - '!tests/coverage_matrix.json'
+      - '.github/actions/regression-setup/**'
+      - '.github/workflows/regression*.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,122 +21,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: ghzserg/z_ff5m
-          ref: '1.7'
-          path: .test-deps/z_ff5m
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.shell/0.sh
-            /.shell/.theme/
-            /.shell/.fluidd-theme/
-            /.shell/*.py
-            /.shell/start.sh
-            /.shell/fix_config.sh
-            /KAMP/
-            /shell.cfg
-            /moonraker.conf
-            /translate/en/
-            /translate/ru/
-      - uses: actions/checkout@v4
-        with:
-          repository: ghzserg/z_ad5x
-          ref: '1.7'
-          path: .test-deps/z_ad5x
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.shell/0.sh
-            /.shell/.theme/
-            /.shell/.fluidd-theme/
-            /.shell/*.py
-            /.shell/start.sh
-            /.shell/fix_config.sh
-            /KAMP/
-            /shell.cfg
-            /moonraker.conf
-            /translate/en/
-            /translate/ru/
-      - uses: actions/checkout@v4
-        with:
-          repository: ghzserg/z_c5pro
-          ref: '1.7'
-          path: .test-deps/z_c5pro
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.shell/0.sh
-            /.shell/.theme/
-            /.shell/.fluidd-theme/
-            /.shell/*.py
-            /.shell/klipper/*_virtual_sdcard.py
-            /.shell/start.sh
-            /.shell/patch_c5pro.sh
-            /.shell/klipperDaemon
-            /.shell/fix_config.sh
-            /KAMP/
-            /shell.cfg
-            /moonraker.conf
-            /translate/en/
-            /translate/ru/
-      - uses: actions/checkout@v4
-        with:
-          repository: ghzserg/zmod
-          ref: main
-          path: .test-deps/zmod
-          persist-credentials: false
-          sparse-checkout: Native_firmware/config
-      # В FF есть gitlink Moonraker без записи в .gitmodules.
-      - name: Загрузить исходники родного Klipper
-        run: |
-          git init -q .test-deps/FF
-          cd .test-deps/FF
-          git remote add origin https://github.com/ghzserg/FF.git
-          git sparse-checkout set --no-cone \
-            /stock/opt/klipper/klippy/ \
-            /stock5x/usr/prog/klipper/klippy/ \
-            /stockc5pro/usr/prog/klipper/klippy/ \
-            /stock/opt/klipper/start.sh \
-            '/stockc5pro/usr/prog/PROGRAM/software/*/start.sh'
-          git fetch --no-tags --depth=1 --filter=blob:none --no-recurse-submodules origin main
-          git checkout --detach FETCH_HEAD
-      - uses: actions/checkout@v4
-        with:
-          repository: ghzserg/zmod_klipper
-          ref: main
-          path: .test-deps/zmod_klipper
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /klippy/configfile.py
-            /klippy/gcode.py
-            /klippy/extras/gcode_macro.py
-            /klippy/extras/save_variables.py
-            /klippy/extras/pause_resume.py
-      - uses: actions/checkout@v4
-        with:
-          repository: ghzserg/zmod_klipper_c5
-          ref: main
-          path: .test-deps/zmod_klipper_c5
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /klippy/configfile.py
-            /klippy/gcode.py
-            /klippy/extras/gcode_macro.py
-            /klippy/extras/save_variables.py
-            /klippy/extras/pause_resume.py
-      - uses: actions/setup-python@v5
-        id: generator-python
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python -m pip install 'Jinja2==3.1.6' 'requests>=2.31,<3'
-      - run: sudo apt-get install -y bubblewrap
-      - run: python tests/test_regression.py
+      - uses: ./.github/actions/regression-setup
+        id: setup
+      - run: python tests/matrix_test.py
+      - run: python tests/test_regression.py --fast
         env:
-          ZMOD_GENERATOR_PYTHON: ${{ steps.generator-python.outputs.python-path }}
+          ZMOD_GENERATOR_PYTHON: ${{ steps.setup.outputs.generator-python }}

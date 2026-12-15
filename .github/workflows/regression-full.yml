@@ -1,0 +1,50 @@
+name: Регрессионные тесты Z-Mod — FULL
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 0'
+
+# Не запускать запись из pull_request/pull_request_target.
+permissions:
+  contents: write
+
+concurrency:
+  group: regression-full-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    if: github.repository == 'ghzserg/base' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/regression-setup
+        id: setup
+      - run: python tests/matrix_test.py
+      - run: python tests/test_regression.py --full --write-matrix
+        env:
+          ZMOD_GENERATOR_PYTHON: ${{ steps.setup.outputs.generator-python }}
+      - name: Сохранить только успешную матрицу в выбранной ветке
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git add -- tests/coverage_matrix.json
+          if git diff --cached --quiet; then
+            echo "Матрица не изменилась"
+            exit 0
+          fi
+          test "$(git diff --cached --name-only)" = tests/coverage_matrix.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Обновить матрицу регрессионных тестов FULL'
+          # Обычный push, без force: изменение ветки во время FULL
+          # отклоняет запись устаревшей матрицы. Токен не сохраняется.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" push origin "HEAD:$GITHUB_REF"
