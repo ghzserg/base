@@ -183,6 +183,10 @@ def mutate_config(cfg, mutation):
     # ConfigParser уже убрал начальные отступы. Проверяем число совпадений
     # и не допускаем незаметно неприменившуюся мутацию.
     script = cfg.get(mutation.section, "gcode", raw=True)
+    cfg.set(mutation.section, "gcode", mutate_source(script, mutation))
+
+
+def mutate_source(script, mutation):
     # Старый блок иногда содержит исправленное выражение внутри себя.
     # Повторное применение к уже изменённому шаблону недопустимо.
     if (mutation.fixed != mutation.faulty and mutation.fixed in mutation.faulty
@@ -197,7 +201,7 @@ def mutate_config(cfg, mutation):
     changed = script[:match.start()] + mutation.faulty + script[match.end():]
     if changed == script:
         raise ValueError(f"{mutation.name}: код не изменён")
-    cfg.set(mutation.section, "gcode", changed)
+    return changed
 
 
 class HistoricalTest(MatrixCase):

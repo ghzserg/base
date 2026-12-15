@@ -102,6 +102,10 @@ runs:
           /klippy/extras/gcode_macro.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
+          /klippy/extras/delayed_gcode.py
+          /klippy/extras/virtual_sdcard.py
+          /klippy/extras/print_stats.py
+          /klippy/extras/filament_switch_sensor.py
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5
@@ -115,6 +119,10 @@ runs:
           /klippy/extras/gcode_macro.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
+          /klippy/extras/delayed_gcode.py
+          /klippy/extras/virtual_sdcard.py
+          /klippy/extras/print_stats.py
+          /klippy/extras/filament_switch_sensor.py
     - uses: actions/setup-python@v5
       id: generator-python
       with:

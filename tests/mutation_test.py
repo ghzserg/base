@@ -11,8 +11,17 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from execution_test import ExecutionTest
 from harness import MatrixContext, PROFILES
-from historical_test import ContractViolation, HistoricalTest, MUTATIONS, mutate_config
+from historical_test import ContractViolation, HistoricalTest, MUTATIONS as MACRO_MUTATIONS, Mutation, mutate_config
+from module_sensors_test import ModuleSensorsTest, PYTHON_MUTATIONS
+
+
+SD_MUTATION = Mutation("sd_ifs_offset", "z_ad5x / cc041fd", "sd_ifs", "AD5X", False,
+                       "virtual_sdcard.py",
+                       "self.file_position = self.next_file_position\n                    continue",
+                       "continue", "sd.ifs_offset")
+MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION,)
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -54,7 +63,12 @@ def evaluate(context, spec, mutation=None):
     profile = next(p for p in PROFILES if p.name == spec.profile)
     # Минимальное воспроизведение исторической ошибки; обычный historical
     # дополнительно проверяет контракт во всех применимых режимах.
-    case = HistoricalTest(context, profile, "en", spec.screen, False)
+    if spec == SD_MUTATION:
+        case = ExecutionTest(context, profile, "en", spec.screen, False, spec.check,
+                             dict(ExecutionTest.SCENARIOS)[spec.check])
+    else:
+        test = ModuleSensorsTest if spec in PYTHON_MUTATIONS else HistoricalTest
+        case = test(context, profile, "en", spec.screen, False)
     output = io.StringIO()
     handler = logging.StreamHandler(output)
     handler.setLevel(logging.WARNING)
@@ -62,7 +76,10 @@ def evaluate(context, spec, mutation=None):
     root.addHandler(handler)
     status, detail = "PASS", ""
     try:
-        case.run_contract(spec.check, mutation)
+        if spec == SD_MUTATION:
+            case.runTest(mutation)
+        else:
+            case.run_contract(spec.check, mutation)
     except ContractViolation as error:
         status, detail = ("EXPECTED" if error.code == spec.expected else "OTHER_FAILURE"), str(error)
     except Exception:

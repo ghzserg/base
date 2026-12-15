@@ -24,6 +24,7 @@ from mesh_test import MeshTest
 from kamp_test import KampTest
 from chamber_test import ChamberTest
 from execution_test import ExecutionTest
+from startup_test import StartupTest
 from service_test import ServiceTest
 from display_test import DisplayTest
 from maintenance_test import MaintenanceTest
@@ -36,12 +37,14 @@ from resonance_test import ResonanceTest
 from print_entry_test import PrintEntryTest
 from historical_test import HistoricalTest
 from module_color_test import ModuleColorTest
+from module_sensors_test import ModuleSensorsTest
 from localization_test import LANGUAGES, TranslationTest, RussianMessagesTest, RussianColorTest
 
 
 GROUPS = (
     ("config", ConfigTest),
     ("macros", MacrosTest),
+    ("startup", StartupTest),
     ("start_print", StartPrintTest),
     ("start_options", StartOptionsTest),
     ("heating", HeatingTest),
@@ -63,6 +66,7 @@ GROUPS = (
     ("print_entry", PrintEntryTest),
     ("historical", HistoricalTest),
     ("module_color", ModuleColorTest),
+    ("module_sensors", ModuleSensorsTest),
     ("translations", TranslationTest),
     ("russian_messages", RussianMessagesTest),
     ("russian_color", RussianColorTest),
