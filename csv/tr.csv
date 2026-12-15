@@ -491,7 +491,7 @@ open;açık
 No active tool;Etkin takım yok
 AD5X purge volume test;AD5X temizleme hacmi testi
 Stop the print before calibration;Kalibrasyondan önce baskıyı durdurun
-IFS and USE_TRASH_ON_PRINT=0 are required;IFS ve USE_TRASH_ON_PRINT=0 gereklidir
+IFS is required;IFS gereklidir
 Specify two different physical slots;İki farklı fiziksel yuva belirtin
 STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP 1 ile 30 mm3, COUNT ise 1 ile 12 arasında olmalıdır
 Home all axes and load a bed mesh;Tüm eksenleri referanslayın ve bir tabla ağı yükleyin

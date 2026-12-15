@@ -490,7 +490,7 @@ open;offen
 No active tool;Kein aktives Werkzeug
 AD5X purge volume test;AD5X-Spülvolumentest
 Stop the print before calibration;Druck vor der Kalibrierung stoppen
-IFS and USE_TRASH_ON_PRINT=0 are required;IFS und USE_TRASH_ON_PRINT=0 sind erforderlich
+IFS is required;IFS ist erforderlich
 Specify two different physical slots;Zwei verschiedene physische Steckplätze angeben
 STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP muss 1 bis 30 mm3 und COUNT 1 bis 12 betragen
 Home all axes and load a bed mesh;Alle Achsen referenzieren und ein Druckbettnetz laden

@@ -488,7 +488,7 @@ open;разомкнут
 No active tool;Нет установленного инструмента
 AD5X purge volume test;AD5X — тест объёма продувки
 Stop the print before calibration;Остановите печать перед калибровкой
-IFS and USE_TRASH_ON_PRINT=0 are required;Нужен IFS и USE_TRASH_ON_PRINT=0
+IFS is required;Нужен IFS
 Specify two different physical slots;Укажите два разных физических слота
 STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP от 1 до 30 мм3, COUNT от 1 до 12
 Home all axes and load a bed mesh;Выполните парковку по всем осям и загрузите карту стола

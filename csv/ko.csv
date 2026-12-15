@@ -491,7 +491,7 @@ open;열림
 No active tool;활성 도구 없음
 AD5X purge volume test;AD5X 퍼지량 테스트
 Stop the print before calibration;보정 전에 인쇄를 중지하세요
-IFS and USE_TRASH_ON_PRINT=0 are required;IFS 및 USE_TRASH_ON_PRINT=0이 필요합니다
+IFS is required;IFS가 필요합니다
 Specify two different physical slots;서로 다른 물리 슬롯 두 개를 지정하세요
 STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP은 1~30 mm3, COUNT는 1~12여야 합니다
 Home all axes and load a bed mesh;모든 축의 원점을 잡고 베드 메시를 불러오세요

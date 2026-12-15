@@ -491,7 +491,7 @@ open;rozepnutý
 No active tool;Žádný aktivní nástroj
 AD5X purge volume test;Test objemu proplachu AD5X
 Stop the print before calibration;Před kalibrací zastavte tisk
-IFS and USE_TRASH_ON_PRINT=0 are required;Je vyžadován IFS a USE_TRASH_ON_PRINT=0
+IFS is required;Je vyžadován IFS
 Specify two different physical slots;Zadejte dva různé fyzické sloty
 STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP musí být 1 až 30 mm3 a COUNT 1 až 12
 Home all axes and load a bed mesh;Najeďte do výchozí polohy všech os a načtěte mapu podložky

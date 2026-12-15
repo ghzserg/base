@@ -491,7 +491,7 @@ open;ouvert
 No active tool;Aucun outil actif
 AD5X purge volume test;Test du volume de purge AD5X
 Stop the print before calibration;Arrêtez l’impression avant le calibrage
-IFS and USE_TRASH_ON_PRINT=0 are required;IFS et USE_TRASH_ON_PRINT=0 sont nécessaires
+IFS is required;L’IFS est nécessaire
 Specify two different physical slots;Indiquez deux emplacements physiques différents
 STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP doit être compris entre 1 et 30 mm3 et COUNT entre 1 et 12
 Home all axes and load a bed mesh;Faites la prise d’origine de tous les axes et chargez un maillage du plateau
