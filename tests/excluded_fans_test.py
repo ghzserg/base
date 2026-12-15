@@ -16,11 +16,13 @@ from printer_boot import PrinterClock
 class ExcludedFansTest(MatrixCase):
     SCENARIOS = tuple((name, {}) for name in (
         "same_speed", "alternating", "stop", "periodic_alternating",
-        "periodic_stop", "empty_alternating", "empty_stop"))
+        "periodic_stop", "empty_alternating", "empty_stop", "normal"))
 
     @property
     def expected_contract(self):
-        if not self.new and self.scenario != "same_speed":
+        if not self.new and self.scenario in (
+                "alternating", "stop", "periodic_alternating",
+                "periodic_stop", "empty_alternating", "empty_stop"):
             return "fans.queue"
         return None
 
@@ -178,6 +180,27 @@ class ExcludedFansTest(MatrixCase):
             set_fans(100, 100)
             drain()
             clock.pause(clock.now + 1.)
+            if self.scenario == "normal":
+                # Раздельные команды после реальных движений не должны
+                # объединяться, если интервал позволяет их выполнить.
+                previous = {name: 0. for name in names}
+                for i, speed in enumerate((64, 192, 100, 0)):
+                    gcode_move.transform.move([21. + i, 20., 5., i + 1.], 40.)
+                    other = 255 - speed if speed else 0
+                    set_fans(speed, other)
+                    drain()
+                    for name, value in zip(names, (speed / 255., other / 255.)):
+                        fan = fans[name].fan
+                        events = pwm[m.config.get("fan_generic " + name, "pin")]
+                        when, last_value = events[-1]
+                        self.assertGreater(when, previous[name])
+                        previous[name] = when
+                        self.assertAlmostEqual(last_value, value * fan.max_power)
+                        self.assertAlmostEqual(fan.get_status(clock.now)["speed"],
+                                               value * fan.max_power)
+                    clock.pause(clock.now + .5)
+                self.assertEqual(len(moves), 4)
+                return
             run("EXCLUDE_OBJECT_DEFINE NAME=KEEP\nEXCLUDE_OBJECT_DEFINE NAME=SKIP\n"
                 "EXCLUDE_OBJECT NAME=SKIP\nEXCLUDE_OBJECT_START NAME=KEEP")
             for i in range(5):
