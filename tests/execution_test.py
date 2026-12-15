@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from harness import DEPS, MatrixCase, load_module
 from historical_test import ContractViolation, mutate_source
+from motion_model import MotionModel
 from printer_boot import boot_printer, load_persistent_state, seed_variables
 from sd_source import load_virtual_sd, virtual_sd_source
 
@@ -17,13 +18,22 @@ from sd_source import load_virtual_sd, virtual_sd_source
 class ExecutionTest(MatrixCase):
     SCENARIOS = (("default", {}), ("sd_lifecycle", {"disable_priming": 1, "mesh_test": 0,
                                                   "clear": "_CLEAR1", "force_md5": 0}),
-                 ("sd_ifs", {"use_trash_on_print": 2}), ("sd_control", {}))
+                 ("sd_ifs", {"use_trash_on_print": 2}), ("sd_control", {}),
+                 ("sd_motion_lifecycle", {"disable_priming": 1, "mesh_test": 0,
+                                          "clear": "_CLEAR1", "force_md5": 0,
+                                          "load_zoffset": 0}),
+                 ("sd_prime_lifecycle", {"disable_priming": 0, "mesh_test": 0,
+                                         "clear": "_CLEAR1", "force_md5": 0,
+                                         "load_zoffset": 0}))
 
     def runTest(self, mutation=None):
         if self.scenario == "sd_control" and self.screen:
             self.skipTest("Управление печатью с родным экраном зависит от внешнего процесса Flashforge")
         if self.scenario == "sd_lifecycle" and (self.profile.repo != "z_ff5m" or self.screen):
             self.skipTest("Цикл чтения SD проверяется на AD5M/Pro без родного экрана")
+        if self.scenario in ("sd_motion_lifecycle", "sd_prime_lifecycle") and (
+                self.profile.repo != "z_ff5m" or self.screen):
+            self.skipTest("Полный цикл с настоящим gcode_move на AD5M/Pro без экрана")
         if self.scenario == "sd_ifs" and (self.profile.repo != "z_ad5x" or self.screen or self.new):
             self.skipTest("Перехват T-команд в VirtualSD проверяется на родном Klipper AD5X без экрана")
         tree, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
@@ -92,15 +102,38 @@ class ExecutionTest(MatrixCase):
                 p[name] = {"enabled": True, "filament_detected": True}
         fail_bed_wait = False
         marks = []
+        motion_lifecycle = self.scenario in ("sd_motion_lifecycle", "sd_prime_lifecycle")
+        model = MotionModel(m, directory, (20., 30., 5., 0.)) if motion_lifecycle else None
+        print_marks = []
+        if model is not None:
+            heaters.update(heater_bed=0., extruder=0.)
+            p["heater_bed"].update(target=0., temperature=25.)
+            p["extruder"].update(target=0., temperature=25., can_extrude=False)
+
+        def set_target(heater, target):
+            heaters[heater] = target
+            if model is not None and heater in p:
+                p[heater].update(target=target, temperature=target if target else 25.)
+                if heater.startswith("extruder"):
+                    p[heater]["can_extrude"] = target >= 170.
 
         def hardware(gcmd):
             name = gcmd.get_command()
             args = gcmd.get_command_parameters()
             calls.append((name, args, gcmd.get_raw_command_parameters()))
             if name == "SET_HEATER_TEMPERATURE":
-                heaters[gcmd.get("HEATER")] = gcmd.get_float("TARGET")
+                set_target(gcmd.get("HEATER"), gcmd.get_float("TARGET"))
             elif name == "M140":
-                heaters["heater_bed"] = gcmd.get_float("S")
+                set_target("heater_bed", gcmd.get_float("S"))
+            elif model is not None and name == "M104":
+                set_target("extruder", gcmd.get_float("S"))
+            elif model is not None and name == "_SET_FAN_SPEED":
+                p.setdefault("fan_generic " + gcmd.get("FAN"), {})["speed"] = gcmd.get_float("SPEED")
+            elif model is not None and name == "SET_VELOCITY_LIMIT":
+                for arg, key in (("VELOCITY", "max_velocity"), ("ACCEL", "max_accel"),
+                                 ("SQUARE_CORNER_VELOCITY", "square_corner_velocity")):
+                    if arg in args:
+                        p["toolhead"][key] = gcmd.get_float(arg)
             elif name == "G1":
                 pos = p["gcode_move"]["gcode_position"]
                 for axis in ("x", "y", "z"):
@@ -108,13 +141,24 @@ class ExecutionTest(MatrixCase):
                         pos[axis] = float(args[axis.upper()])
             elif name == "SD_TEST_MARK":
                 marks.append(gcmd.get_int("ID"))
+                if model is not None:
+                    self.assertTrue(sd.cmd_from_sd)
+                    self.assertEqual(stats.state, "printing")
+                    status = model.gcode_move.get_status()
+                    print_marks.append((tuple(status["gcode_position"]), dict(heaters),
+                                        status["absolute_coordinates"], status["absolute_extrude"]))
             elif name == "_CHANGE_FILAMENT" and self.scenario == "sd_ifs":
                 # Внешний IFS сообщил макросу о завершении смены.
                 dispatch.run_script_from_command("END_CHANGE_FILAMENT")
             elif name == "TURN_OFF_HEATERS":
-                heaters.update(dict.fromkeys(heaters, 0.))
+                for heater in heaters:
+                    set_target(heater, 0.)
             elif name == "TEMPERATURE_WAIT" and fail_bed_wait and args["SENSOR"] == "heater_bed":
                 raise gcmd.error("Ошибка нагрева стола")
+            elif model is not None and name == "TEMPERATURE_WAIT":
+                temp = p[gcmd.get("SENSOR")]["temperature"]
+                self.assertGreaterEqual(temp, gcmd.get_float("MINIMUM", float("-inf")))
+                self.assertLessEqual(temp, gcmd.get_float("MAXIMUM", float("inf")))
             elif name in ("SET_GCODE_OFFSET", "_SET_GCODE_OFFSET"):
                 origin = p["gcode_move"]["homing_origin"]
                 for axis in ("x", "y", "z"):
@@ -141,9 +185,10 @@ class ExecutionTest(MatrixCase):
         aliases = {"PAUSE", "RESUME", "CANCEL_PRINT", "SET_FAN_SPEED", "SET_IDLE_TIMEOUT",
                    "SAVE_GCODE_STATE", "SET_FILAMENT_SENSOR", "SET_GCODE_OFFSET"}
         if self.scenario != "default":
-            host.objects["gcode_move"] = SimpleNamespace(get_status=lambda _: {
-                **p["gcode_move"], "position": SimpleNamespace(e=0.), "extrude_factor": 1.,
-            })
+            if model is None:
+                host.objects["gcode_move"] = SimpleNamespace(get_status=lambda _: {
+                    **p["gcode_move"], "position": SimpleNamespace(e=0.), "extrude_factor": 1.,
+                })
             stats = load_module(directory, "extras/print_stats.py").load_config(
                 host.section(cfg, "printer"))
             host.objects["print_stats"] = stats
@@ -161,12 +206,18 @@ class ExecutionTest(MatrixCase):
             dispatch.get_mutex().test = lambda: False
             aliases.update(("SDCARD_PRINT_FILE", "SDCARD_RESET_FILE", "M24",
                             "M25", "SET_PRINT_STATS_INFO"))
+        if model is not None:
+            stubs += ("M107",)
         for name in stubs:
             if name not in dispatch.ready_gcode_handlers:
                 dispatch.register_command(name, hardware)
         for callback in host.handlers["klippy:connect"]:
             owner = callback.__self__
-            if owner is pause or getattr(owner, "alias", None) in aliases:
+            alias = getattr(owner, "alias", None)
+            if model is not None and alias in ("SAVE_GCODE_STATE", "SET_GCODE_OFFSET"):
+                # Эти rename_existing уже подключены MotionModel.
+                continue
+            if owner is pause or alias in aliases:
                 callback()
         duration = (1. if screen else 4.) if self.profile.repo == "z_c5pro" else 10.
         clock, timers = boot_printer(m, directory, variables_file.with_name("native.json"),
@@ -260,6 +311,85 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(sd.file_position, next_file.stat().st_size)
             self.assertIsNone(sd.current_file)
             self.assertFalse(pause.is_paused)
+            return
+        if motion_lifecycle:
+            self.assertEqual(stats.state, "standby")
+            self.assertEqual(model.gcode_move.get_status()["absolute_coordinates"], True)
+            host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+            file = variables_file.with_name("motion.gcode")
+            start = "START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\n"
+            body = ("G90\nM83\nG92 E0\nG1 X60 Y70 Z1 E1 F1200\n"
+                    "SD_TEST_MARK ID=1\nPAUSE\nG1 X61 Y72 E1 F1200\n"
+                    "SD_TEST_MARK ID=2\nEND_PRINT\n")
+            file.write_text(start + body, encoding="utf-8")
+            # При ошибке нагрева до детали не должно дойти ни движение, ни E.
+            fail_bed_wait = True
+            model.moves.clear()
+            with self.assertLogs(level=logging.WARNING) as log:
+                dispatch.run_script("SDCARD_PRINT_FILE FILENAME=motion.gcode")
+                clock.advance(clock.now)
+            self.assertEqual({entry.getMessage() for entry in log.records}, {"Ошибка нагрева стола"})
+            self.assertEqual(stats.state, "error")
+            self.assertEqual(stats.error_message, "Ошибка нагрева стола")
+            self.assertEqual(marks, [])
+            self.assertFalse(any(pos[:3] == (60., 70., 1.) for pos, _ in model.moves))
+            self.assertFalse(sd.is_active())
+            self.assertFalse(pause.is_paused)
+            fail_bed_wait = False
+
+            # Две полноценные печати после ошибки: отмена и нормальный EOF.
+            for cancel, bed, hotend in ((True, 60., 210.), (False, 70., 225.)):
+                file.write_text(f"START_PRINT BED_TEMP={bed} EXTRUDER_TEMP={hotend}\n" + body,
+                                encoding="utf-8")
+                host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+                marks.clear()
+                print_marks.clear()
+                model.moves.clear()
+                calls.clear()
+                dispatch.run_script("SDCARD_PRINT_FILE FILENAME=motion.gcode")
+                clock.advance(clock.now)
+                self.assertEqual(stats.state, "paused")
+                self.assertTrue(pause.is_paused)
+                self.assertEqual(marks, [1])
+                pos, targets, absolute, absolute_e = print_marks[0]
+                self.assertEqual(pos, (60., 70., 1., 1.))
+                self.assertEqual((absolute, absolute_e), (True, False))
+                self.assertEqual((targets["heater_bed"], targets["extruder"]), (bed, hotend))
+                self.assertEqual(heaters["extruder"], 0.)
+                self.assertGreater(model.gcode_move.get_status()["gcode_position"][2], 1.)
+                self.assertIn("_START_PRINT", host.chained)
+                if self.scenario == "sd_prime_lifecycle":
+                    self.assertIn("_CLEAR1", host.chained)
+                    # Линия очистки выполняется до детали, реальными G1.
+                    self.assertTrue(any(pos[0] == -55. and pos[1] == -110.
+                                        for pos, _ in model.moves))
+                if cancel:
+                    dispatch.run_script("CANCEL_PRINT")
+                    self.assertEqual(stats.state, "cancelled")
+                    self.assertEqual(sd.file_position, 0)
+                    self.assertEqual(marks, [1])
+                else:
+                    dispatch.run_script("RESUME")
+                    # Реальный RESTORE_GCODE_STATE до чтения следующей строки.
+                    pos = model.gcode_move.get_status()["gcode_position"]
+                    self.assertEqual(tuple(pos[:3]), (60., 70., 1.))
+                    self.assertAlmostEqual(pos[3], 1.)
+                    self.assertEqual(heaters["extruder"], hotend)
+                    clock.advance(clock.now)
+                    self.assertEqual(marks, [1, 2])
+                    self.assertEqual(print_marks[1][0], (61., 72., 1., 2.))
+                    self.assertEqual(stats.state, "complete")
+                    self.assertEqual(sd.file_position, file.stat().st_size)
+                    self.assertIn("END_PRINT", host.chained)
+                    self.assertGreater(timers["_SDCARD_RESET_FILE"].timer_handler.wake, clock.now)
+                self.assertFalse(pause.is_paused)
+                self.assertIsNone(sd.current_file)
+                self.assertFalse(sd.is_active())
+                self.assertEqual(set(heaters.values()), {0.})
+                self.assertIn("_COMMON_END_PRINT", host.chained)
+                self.assertAlmostEqual(model.gcode_move.get_status()["gcode_position"][1],
+                                       client["custom_park_y"])
+                self.assertEqual(host.objects["gcode_macro _RESTORE_MOTION_LIMITS"].variables["saved"], 0)
             return
         if self.scenario == "sd_lifecycle":
             self.assertEqual(stats.state, "standby")
