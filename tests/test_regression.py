@@ -24,6 +24,16 @@ from mesh_test import MeshTest
 from kamp_test import KampTest
 from chamber_test import ChamberTest
 from execution_test import ExecutionTest
+from service_test import ServiceTest
+from display_test import DisplayTest
+from maintenance_test import MaintenanceTest
+from mesh_calibration_test import MeshCalibrationTest
+from md5_test import Md5Test
+from movement_test import MovementTest
+from filament_test import FilamentTest
+from restore_test import RestoreTest
+from resonance_test import ResonanceTest
+from print_entry_test import PrintEntryTest
 
 
 GROUPS = (
@@ -38,6 +48,16 @@ GROUPS = (
     ("kamp", KampTest),
     ("chamber", ChamberTest),
     ("execution", ExecutionTest),
+    ("service", ServiceTest),
+    ("display", DisplayTest),
+    ("maintenance", MaintenanceTest),
+    ("mesh_calibration", MeshCalibrationTest),
+    ("md5", Md5Test),
+    ("movement", MovementTest),
+    ("filament", FilamentTest),
+    ("restore", RestoreTest),
+    ("resonance", ResonanceTest),
+    ("print_entry", PrintEntryTest),
 )
 
 
