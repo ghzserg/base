@@ -313,7 +313,7 @@ class IfsLifecycleTest(MatrixCase):
                     self.assertTrue(afc.enabled)
                     check_afc([1, 2, 3, 4], 2)
                     for t, slot in enumerate(assigned):
-                        dispatch.run_script(f"SET_MAP LANE=lane{slot} MAP=T{t}")
+                        host.execute(f"SET_MAP LANE=lane{slot} MAP=T{t}")
                     check_afc(assigned, 2)
                 exclude = load_module(directory, "extras/exclude_object.py").load_config(
                     host.section(cfg, "exclude_object"))
