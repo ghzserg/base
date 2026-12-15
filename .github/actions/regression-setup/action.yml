@@ -106,6 +106,12 @@ runs:
           /klippy/extras/virtual_sdcard.py
           /klippy/extras/print_stats.py
           /klippy/extras/filament_switch_sensor.py
+          /klippy/toolhead.py
+          /klippy/extras/exclude_object.py
+          /klippy/extras/fan.py
+          /klippy/extras/fan_generic.py
+          /klippy/extras/pulse_counter.py
+          /klippy/extras/output_pin.py
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5
