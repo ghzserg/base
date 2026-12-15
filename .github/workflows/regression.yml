@@ -14,7 +14,7 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,8 +64,47 @@ jobs:
             /moonraker.conf
             /translate/en/
             /translate/ru/
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/FF
+          ref: main
+          path: .test-deps/FF
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /stock/opt/klipper/klippy/configfile.py
+            /stock/opt/klipper/klippy/gcode.py
+            /stock/opt/klipper/klippy/extras/gcode_macro.py
+            /stock5x/usr/prog/klipper/klippy/configfile.py
+            /stock5x/usr/prog/klipper/klippy/gcode.py
+            /stock5x/usr/prog/klipper/klippy/extras/gcode_macro.py
+            /stockc5pro/usr/prog/klipper/klippy/configfile.py
+            /stockc5pro/usr/prog/klipper/klippy/gcode.py
+            /stockc5pro/usr/prog/klipper/klippy/extras/gcode_macro.py
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/zmod_klipper
+          ref: main
+          path: .test-deps/zmod_klipper
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /klippy/configfile.py
+            /klippy/gcode.py
+            /klippy/extras/gcode_macro.py
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/zmod_klipper_c5
+          ref: main
+          path: .test-deps/zmod_klipper_c5
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /klippy/configfile.py
+            /klippy/gcode.py
+            /klippy/extras/gcode_macro.py
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.11'
       - run: python -m pip install 'Jinja2==3.1.6'
       - run: python tests/test_regression.py

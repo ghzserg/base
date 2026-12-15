@@ -1,6 +1,8 @@
 # Регрессионные тесты Z-Mod
 
 Тесты работают на обычном Linux, без MCU, нагревателей и движений принтера.
+Парсинг конфигураций, компиляция и выполнение макросов используют реальные
+Python-модули соответствующего Klipper.
 В GitHub Actions выполняются при PR с изменениями конфигов, генератора или тестов.
 Можно запустить вручную через workflow_dispatch после обновления веток принтеров.
 Один job, без сборок прошивок и загрузки артефактов.
@@ -13,6 +15,26 @@
 12 для AD5X/C5) и новый (Klipper 14 для AD5M/AD5X, ветка C5 для C5/C5 Pro).
 Всего 28 комбинаций, на EN и RU — 56 прогонов. Это семь профилей, а не семь
 различных аппаратных моделей.
+
+## Источники Klipper
+
+| Режим | Реальные исходники |
+|---|---|
+| AD5M / AD5M Pro, родной 11 | FF/main/stock/opt/klipper/klippy |
+| AD5X, родной 12 | FF/main/stock5x/usr/prog/klipper/klippy |
+| C5 / C5 Pro, родной 12 | FF/main/stockc5pro/usr/prog/klipper/klippy |
+| AD5M / AD5X, новый 14 | zmod_klipper/main/klippy |
+| C5 / C5 Pro, новый | zmod_klipper_c5/main/klippy |
+
+Для каждого профиля используются его configfile.py, gcode.py,
+extras/gcode_macro.py: реальный парсер include, GCodeMacro, GCodeCommand,
+TemplateWrapper, GetStatusWrapper. Выходные команды записываются, а не
+отправляются на принтер. Регистрация команд, аппаратные статусы и reactor
+имитируются; полная загрузка Klipper и проверка rename_existing при
+подключении, вложенное исполнение G-code, патчи остальных модулей и MCU
+пока не входят в тест. Для AD5M нужен Python 3.11 (родной парсер использует
+readfp, удалённый в Python 3.12). Версии Python/Jinja2 не совпадают с
+родными средами принтеров; проверяется реальный код Klipper на Linux.
 
 ## Источники и проверки
 
@@ -33,24 +55,27 @@
 - Ожидаемые команды проверяются на синтетических статусах и геометрии.
   Это проверки конфигурации и отдельных шаблонов, а не полноценная симуляция
   механики, прошивки MCU, всех вложенных макросов или исполнения Klipper.
-  Заводские printer.cfg / printer.base.cfg отсутствуют в ветках модов,
-  поэтому корневой конфиг и аппаратные данные минимальные тестовые.
+  Корневой конфиг и аппаратные данные пока минимальные тестовые;
+  в FF имеются заводские конфиги AD5M и C5 Pro для расширения стенда.
   Тесты не утверждают, что конкретная заводская ревизия прошивки загружается.
 
 ## Локальный запуск
 
-Из корня base на Linux (Python 3.10+):
+Из корня base на Linux (Python 3.11):
 
 ```sh
 mkdir -p .test-deps
 for repo in z_ff5m z_ad5x z_c5pro; do
     git clone --depth 1 --branch 1.7 "https://github.com/ghzserg/$repo.git" ".test-deps/$repo"
 done
-python -m pip install 'Jinja2==3.1.6'
-python tests/test_regression.py
+for repo in FF zmod_klipper zmod_klipper_c5; do
+    git clone --depth 1 --branch main "https://github.com/ghzserg/$repo.git" ".test-deps/$repo"
+done
+python3.11 -m pip install 'Jinja2==3.1.6'
+python3.11 tests/test_regression.py
 ```
 
-ZMOD_TEST_DEPS позволяет указать существующие checkout трёх репозиториев.
+ZMOD_TEST_DEPS позволяет указать существующие checkout шести репозиториев.
 ZMOD_TEST_LANGS=en ограничивает прогон одним языком (по умолчанию en,ru).
 Тесты не требуют слияния изменений, распространения конфигов или установки на принтер.
 

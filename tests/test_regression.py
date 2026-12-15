@@ -1,7 +1,6 @@
 """Регрессионные проверки конфигураций и макросов Z-Mod без принтера."""
-import ast
 import configparser
-import glob
+import importlib.util
 import itertools
 import os
 import re
@@ -10,18 +9,128 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-
-import jinja2
+from types import SimpleNamespace
 
 
 BASE = Path(__file__).resolve().parents[1]
 DEPS = Path(os.environ.get("ZMOD_TEST_DEPS", BASE / ".test-deps")).resolve()
 LANGS = tuple(os.environ.get("ZMOD_TEST_LANGS", "en,ru").split(","))
 REPOS = ("z_ff5m", "z_ad5x", "z_c5pro")
-ENV = jinja2.Environment("{%", "%}", "{", "}")
+STOCK = {
+    "z_ff5m": "stock/opt/klipper/klippy",
+    "z_ad5x": "stock5x/usr/prog/klipper/klippy",
+    "z_c5pro": "stockc5pro/usr/prog/klipper/klippy",
+}
+KLIPPER_REPOS = ("FF", "zmod_klipper", "zmod_klipper_c5")
+
+
+def klipper_dir(profile, new):
+    if not new:
+        return DEPS / "FF" / STOCK[profile.repo]
+    repo = "zmod_klipper_c5" if profile.repo == "z_c5pro" else "zmod_klipper"
+    return DEPS / repo / "klippy"
+
+
+@lru_cache(maxsize=None)
+def load_module(directory, filename):
+    # Раздельные модули для всех пяти реализаций Klipper.
+    path = directory / filename
+    name = str(path)
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class KlipperHost:
+    """Тестовая замена оборудования и регистрации команд, не макродвижка."""
+
+    def __init__(self, directory):
+        self.configfile = load_module(directory, "configfile.py")
+        self.gcode = load_module(directory, "gcode.py")
+        self.macro = load_module(directory, "extras/gcode_macro.py")
+        self.status = {}
+        self.objects = {}
+        self.scripts = []
+        self.command_error = self.gcode.CommandError
+        self.config_error = configparser.Error
+        self.dispatch = SimpleNamespace(
+            error=self.command_error,
+            register_command=lambda *args, **kwargs: None,
+            register_mux_command=lambda *args, **kwargs: None,
+            is_traditional_gcode=lambda cmd:
+                self.gcode.GCodeDispatch.is_traditional_gcode(None, cmd),
+            respond_info=lambda *args, **kwargs: None,
+            respond_raw=lambda *args, **kwargs: None,
+            run_script_from_command=self.scripts.append,
+        )
+        self.objects["gcode"] = self.dispatch
+        self.reactor = SimpleNamespace(monotonic=lambda: 0.,
+                                       assert_no_pause=nullcontext)
+
+    def lookup_object(self, name, default=None):
+        if name in self.objects:
+            return self.objects[name]
+        if name in self.status:
+            return SimpleNamespace(get_status=lambda eventtime: self.status[name])
+        return default
+
+    def lookup_objects(self):
+        return [(name, self.lookup_object(name))
+                for name in set(self.objects) | set(self.status)]
+
+    def get_reactor(self):
+        return self.reactor
+
+    def register_event_handler(self, *args):
+        pass
+
+    def load_object(self, config, name):
+        return self.objects[name]
+
+    def invoke_shutdown(self, message):
+        raise self.command_error(message)
+
+    def read_config(self, path):
+        # В Klipper 14 read_config не обрабатывает include; используем его
+        # штатный ConfigFileReader. У родных версий — PrinterConfig.
+        if hasattr(self.configfile, "ConfigFileReader"):
+            reader = self.configfile.ConfigFileReader()
+            return reader.build_fileconfig_with_includes(
+                reader.read_config_file(str(path)), str(path))
+        return self.configfile.PrinterConfig(self).read_config(str(path)).fileconfig
+
+    def section(self, config, section):
+        return self.configfile.ConfigWrapper(self, config, {}, section)
+
+    def load_macros(self, config):
+        engine = self.macro.PrinterGCodeMacro(self.section(config, "printer"))
+        self.objects["gcode_macro"] = engine
+        for section in config.sections():
+            wrapper = self.section(config, section)
+            if section.startswith("gcode_macro "):
+                macro = self.macro.GCodeMacro(wrapper)
+                self.objects[section] = macro
+                self.status[section] = macro.variables
+            else:
+                for key in config.options(section):
+                    if key == "gcode" or key.endswith("_gcode"):
+                        engine.load_template(wrapper, key)
+
+    def render(self, name, params):
+        macro = self.objects["gcode_macro " + name]
+        params = {key: str(value) for key, value in params.items()}
+        line = " ".join([name] + [f"{key}={value}" for key, value in params.items()])
+        command = self.gcode.GCodeCommand(self.dispatch, name, line, params, False)
+        self.scripts.clear()
+        macro.cmd(command)
+        if len(self.scripts) != 1:
+            raise AssertionError(f"{name}: ожидался один результат макроса")
+        return self.scripts[0]
 
 
 @dataclass(frozen=True)
@@ -111,7 +220,7 @@ class ConfigTree:
         self.hardware.write_text("[printer]\nmax_accel_to_decel: 5000\n"
                                  "max_velocity: 300\nmax_accel: 5000\n"
                                  "square_corner_velocity: 5\n")
-        includes = "[include printer.base.cfg]\n"
+        includes = "[include printer.base.cfg]\n# Конфигурация принтера\n"
         if profile.repo == "z_c5pro":
             (self.config / "printer.motor.cfg").write_text("")
             includes += "[include printer.motor.cfg]\n"
@@ -167,69 +276,17 @@ check_link() {
                          '    [ "$(tail -c1 ${PRINTER_BASE})" != "" ]')
         run(["bash", "-uc", code + "\n:"], env=self.env, cwd=self.root)
 
-    def load(self):
-        # Как в Klipper: путь include считается от имени ссылки, а не от её цели.
-        config = configparser.RawConfigParser(strict=False,
-                                               inline_comment_prefixes=(";", "#"))
-        visited = set()
-
-        def read(path):
-            path = Path(os.path.abspath(path))
-            if not path.resolve().is_relative_to(self.root.resolve()):
-                raise AssertionError(f"include вне тестовой ФС: {path}")
-            if path in visited:
-                raise AssertionError(f"Циклический include: {path}")
-            visited.add(path)
-            lines = []
-            for line in path.read_text().splitlines():
-                line = line.split("#", 1)[0]
-                header = config.SECTCRE.match(line)
-                if header and header.group("header").startswith("include "):
-                    if lines:
-                        config.read_string("\n".join(lines), source=str(path))
-                    lines.clear()
-                    spec = header.group("header")[8:].strip()
-                    pattern = str(path.parent / spec)
-                    children = sorted(glob.glob(pattern))
-                    if not children and not glob.has_magic(pattern):
-                        raise AssertionError(f"{path}: не найден include {spec}")
-                    for child in children:
-                        read(child)
-                else:
-                    lines.append(line)
-            if lines:
-                config.read_string("\n".join(lines), source=str(path))
-            visited.remove(path)
-
-        read(self.printer)
-        return config
-
-
-@lru_cache(maxsize=4096)
-def template(source):
-    return ENV.from_string(source)
-
-
-class MacroError(Exception):
-    pass
-
-
-def fail(message):
-    raise MacroError(message)
+    def load(self, new):
+        return KlipperHost(klipper_dir(self.profile, new)).read_config(self.printer)
 
 
 class Macros:
     def __init__(self, config, profile, lang, new):
         self.config = config
-        self.printer = {}
-        # Значения переменных берутся из реально подключённых макросов.
-        for section in config.sections():
-            if section.startswith("gcode_macro "):
-                self.printer[section] = {
-                    key[9:]: ast.literal_eval(value)
-                    for key, value in config.items(section)
-                    if key.startswith("variable_")
-                }
+        self.host = KlipperHost(klipper_dir(profile, new))
+        self.host.load_macros(config)
+        self.printer = self.host.status
+        self.error = self.host.command_error
         self.variables = {"klippernew": int(new), "force_md5": 0}
         p = self.printer
         client = p["gcode_macro _CLIENT_VARIABLE"]
@@ -271,16 +328,7 @@ class Macros:
         self.probe_offset = 0.0 if new else 1.0
 
     def render(self, name, **params):
-        section = "gcode_macro " + name
-        values = dict(self.printer[section])
-        values.update(printer=self.printer,
-                      params={key: str(value) for key, value in params.items()},
-                      rawparams=" ".join(f"{key}={value}" for key, value in params.items()),
-                      action_raise_error=fail,
-                      action_emergency_stop=fail,
-                      action_respond_info=lambda *args: "",
-                      action_call_remote_method=lambda *args, **kwargs: "")
-        result = template(self.config[section]["gcode"]).render(values)
+        result = self.host.render(name, params)
         return [line.strip() for line in result.splitlines()
                 if line.strip() and not line.lstrip().startswith((";", "#"))]
 
@@ -297,6 +345,15 @@ class Regression(unittest.TestCase):
             if not (path / ".shell/fix_config.sh").is_file():
                 raise AssertionError(f"Нет checkout {repo}/1.7: {path}")
             print(f"{repo}: {run(['git', 'rev-parse', 'HEAD'], cwd=path)}", flush=True)
+        for repo in KLIPPER_REPOS:
+            path = DEPS / repo
+            print(f"{repo}: {run(['git', 'rev-parse', 'HEAD'], cwd=path)}", flush=True)
+        for profile in PROFILES:
+            for new in (False, True):
+                directory = klipper_dir(profile, new)
+                for name in ("configfile.py", "gcode.py", "extras/gcode_macro.py"):
+                    if not (directory / name).is_file():
+                        raise AssertionError(f"Нет исходного файла Klipper: {directory / name}")
         cls.workdir = tempfile.TemporaryDirectory(prefix="zmod-regression-")
         cls.addClassCleanup(cls.workdir.cleanup)
         cls.work = Path(cls.workdir.name)
@@ -359,15 +416,6 @@ class Regression(unittest.TestCase):
         else:
             self.assertIn("max_accel_to_decel:", tree.hardware.read_text())
             self.assertNotIn("minimum_cruise_ratio:", tree.hardware.read_text())
-
-    def check_templates(self, cfg):
-        for section in cfg.sections():
-            for key, value in cfg.items(section):
-                if key == "gcode" or key.endswith("_gcode"):
-                    try:
-                        template(value)
-                    except jinja2.TemplateError as exc:
-                        self.fail(f"{section}/{key}: {exc}")
 
     def check_macros(self, cfg, profile, lang, screen, new):
         m = Macros(cfg, profile, lang, new)
@@ -443,7 +491,7 @@ class Regression(unittest.TestCase):
         self.assertFalse(any(c.startswith("KAMP ") for c in m.render("_MESH_COMPARE")))
         for delta in (-0.8, 0.8):
             m.set_probe(delta)
-            with self.assertRaises(MacroError):
+            with self.assertRaises(m.error):
                 m.render("_MESH_COMPARE")
             m.variables["mesh_test"] = 2
             self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0",
@@ -455,7 +503,7 @@ class Regression(unittest.TestCase):
         adjust = next(c for c in point if c.startswith("_SET_GCODE_OFFSET_FAST Z_ADJUST="))
         self.assertAlmostEqual(float(adjust.split("Z_ADJUST=")[1].split()[0]), 0.1)
         m.set_probe(0.8)
-        with self.assertRaises(MacroError):
+        with self.assertRaises(m.error):
             m.render("_TEST_POINT", X=20, Y=20, Z=m.probe_offset)
         m.variables["mesh_test"] = 4
         self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0",
@@ -482,7 +530,7 @@ class Regression(unittest.TestCase):
                              ["_T_HEATER TEMP=50.0 WAIT=1 MIN_TEMP=40.0"])
             self.assertIn('TEMPERATURE_WAIT SENSOR="heater_generic chamber_heater" MINIMUM=40.0',
                           m.render("_T_HEATER", TEMP=50, WAIT=1, MIN_TEMP=40))
-            with self.assertRaises(MacroError):
+            with self.assertRaises(m.error):
                 m.render("_T_HEATER", TEMP=50, WAIT=1, MIN_TEMP=60)
 
     def test_matrix(self):
@@ -505,12 +553,12 @@ class Regression(unittest.TestCase):
                     tree.set_mode(screen, new, profile.motion)
                     self.assertEqual(before, (tree.printer.read_bytes(),
                                               tree.hardware.read_bytes()))
-                    cfg = tree.load()
-                    self.check_templates(cfg)
+                    cfg = tree.load(new)
                     self.check_macros(cfg, profile, lang, screen, new)
                     print(f"OK {profile.name}/{lang}/"
                           f"{'native' if screen else 'off'}/"
-                          f"{'new' if new else 'stock'}", flush=True)
+                          f"{'new' if new else 'stock'} ({klipper_dir(profile, new).relative_to(DEPS)})",
+                          flush=True)
 
 
 if __name__ == "__main__":
