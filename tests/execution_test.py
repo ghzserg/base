@@ -11,15 +11,17 @@ from unittest.mock import patch
 from harness import DEPS, MatrixCase, load_module
 from historical_test import ContractViolation, mutate_source
 from printer_boot import boot_printer, load_persistent_state, seed_variables
-from sd_source import virtual_sd_source
+from sd_source import load_virtual_sd, virtual_sd_source
 
 
 class ExecutionTest(MatrixCase):
     SCENARIOS = (("default", {}), ("sd_lifecycle", {"disable_priming": 1, "mesh_test": 0,
                                                   "clear": "_CLEAR1", "force_md5": 0}),
-                 ("sd_ifs", {"use_trash_on_print": 2}))
+                 ("sd_ifs", {"use_trash_on_print": 2}), ("sd_control", {}))
 
     def runTest(self, mutation=None):
+        if self.scenario == "sd_control" and self.screen:
+            self.skipTest("Управление печатью с родным экраном зависит от внешнего процесса Flashforge")
         if self.scenario == "sd_lifecycle" and (self.profile.repo != "z_ff5m" or self.screen):
             self.skipTest("Цикл чтения SD проверяется на AD5M/Pro без родного экрана")
         if self.scenario == "sd_ifs" and (self.profile.repo != "z_ad5x" or self.screen or self.new):
@@ -146,7 +148,8 @@ class ExecutionTest(MatrixCase):
                 original = source.read_text()
                 source = variables_file.with_name(source.name)
                 source.write_text(mutate_source(original, mutation))
-            sd = load_module(source.parent, source.name).load_config(host.section(cfg, "virtual_sdcard"))
+            sd = load_virtual_sd(source, tree, self.context.work).load_config(
+                host.section(cfg, "virtual_sdcard"))
             host.objects["virtual_sdcard"] = sd
             # В этой цепочке ввод синхронный. SD-карта проверяет занятость
             # диспетчера перед чтением каждой строки.
@@ -186,6 +189,60 @@ class ExecutionTest(MatrixCase):
             self.assertFalse(pause.is_paused)
             self.assertEqual(set(heaters.values()), {0.})
             self.assertEqual(sum(name == "_CHANGE_FILAMENT" for name, _, _ in calls), 1)
+            return
+        if self.scenario == "sd_control":
+            # Проверка SD-контроля после подготовки принтера; START_PRINT
+            # и аппаратная механика остаются в отдельных группах.
+            p["toolhead"]["homed_axes"] = "xyz"
+            file = variables_file.with_name("control.gcode")
+            prefix = "; начало печати\nSD_TEST_MARK ID=1\nPAUSE\n"
+            tail = "SD_TEST_MARK ID=2\n"
+            file.write_text(prefix + tail, encoding="utf-8")
+            for cancel in (True, False):
+                marks.clear()
+                heaters.update(heater_bed=60., extruder=210.)
+                dispatch.run_script("M23 control.gcode\nM24")
+                clock.advance(clock.now)
+                self.assertEqual(stats.state, "paused")
+                self.assertTrue(pause.is_paused)
+                self.assertTrue(pause.sd_paused)
+                self.assertIsNotNone(sd.current_file)
+                self.assertFalse(sd.is_active())
+                self.assertEqual(marks, [1])
+                expected = len(prefix.encode("utf-8"))
+                if sd.file_position != expected:
+                    raise ContractViolation("sd.control_offset",
+                                            f"Позиция после PAUSE: {sd.file_position}, ожидалось {expected}")
+                dispatch.run_script("PAUSE")
+                self.assertEqual(sd.file_position, expected)
+                if cancel:
+                    dispatch.run_script("CANCEL_PRINT")
+                    self.assertEqual(stats.state, "cancelled")
+                    self.assertEqual(sd.file_position, 0)
+                    self.assertEqual(sd.file_size, 0)
+                    self.assertEqual(set(heaters.values()), {0.})
+                    self.assertEqual(marks, [1])
+                    clock.advance(clock.now)
+                    self.assertEqual(marks, [1])
+                else:
+                    dispatch.run_script("RESUME")
+                    clock.advance(clock.now)
+                    self.assertEqual(marks, [1, 2])
+                    self.assertEqual(stats.state, "complete")
+                    self.assertEqual(sd.file_position, file.stat().st_size)
+                self.assertFalse(pause.is_paused)
+                self.assertIsNone(sd.current_file)
+                self.assertFalse(sd.is_active())
+            # Новый файл не должен наследовать позицию или состояние паузы.
+            next_file = file.with_name("next.gcode")
+            next_file.write_text("SD_TEST_MARK ID=3\n", encoding="utf-8")
+            dispatch.run_script("M23 next.gcode\nM24")
+            clock.advance(clock.now)
+            self.assertEqual(marks, [1, 2, 3])
+            self.assertEqual(stats.state, "complete")
+            self.assertEqual(sd.file_position, next_file.stat().st_size)
+            self.assertIsNone(sd.current_file)
+            self.assertFalse(pause.is_paused)
             return
         if self.scenario == "sd_lifecycle":
             self.assertEqual(stats.state, "standby")

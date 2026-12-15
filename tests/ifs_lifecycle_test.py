@@ -233,7 +233,10 @@ class IfsLifecycleTest(MatrixCase):
             host.objects["print_stats"] = stats
             cfg.set("virtual_sdcard", "path", str(native.parent))
             source = virtual_sd_source(tree, directory, self.new)
-            self.assertEqual(source.name, "virtual_sdcard_new.py" if self.new else "virtual_sdcard.py")
+            expected_name = ("virtual_sdcard_new.py"
+                             if self.new and (directory / "extras/aio_executor.py").is_file()
+                             else "virtual_sdcard.py")
+            self.assertEqual(source.name, expected_name)
             sd = load_module(source.parent, source.name).load_config(
                 host.section(cfg, "virtual_sdcard"))
             host.objects["virtual_sdcard"] = sd

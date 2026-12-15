@@ -419,3 +419,18 @@ C5 требует отдельного выбора по версии проши
 установочную часть реального start.sh: именно она заменяет VirtualSD на
 версию Z-Mod. Запуск процесса Klipper не выполняется. ConfigTest и SD-циклы
 проверяют точное побайтовое соответствие установленному файлу модификации.
+
+### SD-контроль на всех профилях
+
+execution/sd_control: все 7 профилей без родного экрана, stock/new.
+Реальные VirtualSD, PrintStats, PauseResume и макросы PAUSE/RESUME/CANCEL_PRINT:
+UTF-8 G-code, точный байт после паузы, повторная PAUSE, отмена без чтения
+хвоста, новый запуск, RESUME до EOF и ещё один файл. START_PRINT, полная
+смена головы и физические перемещения не входят в этот сценарий;
+исполнительные устройства остаются границами модели execution.
+Источник VirtualSD определяется установкой: AD5M stock из start.sh,
+AD5X stock из fix_config.sh; AD5X new по наличию aio_executor.py
+(условие .shell/root/start.sh), AD5M new из zmod_klipper, C5 stock из
+.shell/klipper/<версия>_virtual_sdcard.py с побайтовой сверкой установленного
+файла, C5 new из zmod_klipper_c5. Для C5 на x86 компилируется настоящий
+C-парсер из форка C5; идентичность с закрытым stock c_helper.so не проверена.
