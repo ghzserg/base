@@ -331,7 +331,8 @@ class ConfigTree:
     def shell(self, code):
         paths = ("/usr/data/zmod/zmod", "/opt/auto_run.sh", "/usr/prog/config",
                  "/usr/data/nginx", "/opt/config/rw", "/usr/prog/PROGRAM/software",
-                 "/opt/klipper/start.sh", "/usr/data/zmod/klipper", "/usr/prog/klipper")
+                 "/opt/klipper/start.sh", "/opt/klipper/klippy", "/opt/config",
+                 "/usr/data/zmod/klipper", "/usr/prog/klipper")
         code = re.sub("|".join(map(re.escape, paths)),
                       lambda match: str(self.root) + match[0], code)
         return isolated_sh(self.root, self.settings + self.check_link + code + "\n:")
@@ -402,6 +403,13 @@ mount() {
         overlay = fragment(self.script, '    grep -q "zmod 1.1" ${KLIPPER_DIR}',
                            '    [ "$(tail -c1 ${PRINTER_BASE})" != "" ]')
         self.shell(version + overlay)
+        if self.profile.repo == "z_ff5m":
+            # На AD5M VirtualSD заменяется в start.sh, после fix_config.sh.
+            # Выполняем только установочный фрагмент, без запуска Klipper.
+            startup = fragment((self.stock / "start.sh").read_text(),
+                               'if ! grep -q "zmod 1.1"',
+                               '/opt/Python-3.7.11/bin/python3.7 /opt/klipper/klippy/klippy.py')
+            self.shell(startup)
         return self.stock / "klippy"
 
     def load(self, directory):
