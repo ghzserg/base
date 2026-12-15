@@ -1,5 +1,7 @@
 """Последовательный запуск регрессионных тестов Z-Mod."""
+import io
 import itertools
+import logging
 import os
 import sys
 import tempfile
@@ -35,6 +37,35 @@ GROUPS = (
 )
 
 
+class RegressionResult(unittest.TextTestResult):
+    def startTest(self, test):
+        super().startTest(test)
+        self.log_output = io.StringIO()
+        self.log_handler = logging.StreamHandler(self.log_output)
+        self.log_handler.setLevel(logging.WARNING)
+        logging.getLogger().addHandler(self.log_handler)
+
+    def stopTest(self, test):
+        logging.getLogger().removeHandler(self.log_handler)
+        if self.log_output.getvalue():
+            self.stream.writeln(self.log_output.getvalue())
+        self.log_handler.close()
+        super().stopTest(test)
+
+    def addSuccess(self, test):
+        # Неожиданные сообщения не должны скрываться за зелёным статусом.
+        if self.log_output.getvalue():
+            try:
+                test.fail("Неожиданные сообщения Klipper:\n" + self.log_output.getvalue())
+            except AssertionError:
+                self.addFailure(test, sys.exc_info())
+            return
+        key = (test.profile.name, test.lang, test.screen, test.new)
+        test.context.rendered.setdefault(key, set()).update(test.rendered)
+        test.context.chained.setdefault(key, set()).update(test.chained)
+        super().addSuccess(test)
+
+
 def main():
     selected = set(sys.argv[1:])
     unknown = selected - {name for name, _ in GROUPS}
@@ -55,7 +86,8 @@ def main():
             suite = unittest.TestSuite(
                 case(context, *mode, scenario, variables)
                 for mode in matrix for scenario, variables in case.SCENARIOS)
-            result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+            result = unittest.TextTestRunner(
+                stream=sys.stdout, verbosity=2, resultclass=RegressionResult).run(suite)
             errors = len(result.errors)
             failures = len(result.failures)
             skipped = len(result.skipped)
@@ -68,10 +100,13 @@ def main():
         coverage = {}
         for key, names in context.inventory.items():
             for macro in names:
-                counts = coverage.setdefault(macro, [0, 0, 0])
+                counts = coverage.setdefault(macro, [0, 0, 0, 0])
                 counts[0] += 1
-                counts[1] += macro in context.rendered.get(key, set())
-                counts[2] += macro in context.chained.get(key, set())
+                rendered = macro in context.rendered.get(key, set())
+                chained = macro in context.chained.get(key, set())
+                counts[1] += rendered
+                counts[2] += chained
+                counts[3] += rendered or chained
     print("\n=== Итог регрессионных тестов ===", flush=True)
     table = ["| Группа | Статус | PASS | FAIL | ERROR | SKIP |",
              "|---|---|---:|---:|---:|---:|"]
@@ -83,16 +118,18 @@ def main():
                  + " |")
     report = "\n".join(table) + "\n"
     if coverage:
-        missing = [name for name, (_, rendered, chained) in sorted(coverage.items())
-                   if not rendered and not chained]
+        missing = [name for name, counts in sorted(coverage.items()) if not counts[3]]
+        complete = sum(counts[0] == counts[3] for counts in coverage.values())
+        partial = len(coverage) - len(missing) - complete
         report += (f"\n## Покрытие макросов (инвентаризация, не критерий PASS)\n\n"
                    f"Сочетаний с загруженным конфигом: {len(context.inventory)}/{len(matrix)}. "
-                   f"Имен макросов: {len(coverage)}; ни разу не выполнено: {len(missing)}.\n\n"
-                   "| Макрос | Определён | Отдельный рендер | В цепочке |\n"
-                   "|---|---:|---:|---:|\n")
+                   f"Имен макросов: {len(coverage)}; ни разу не выполнено: {len(missing)}. "
+                   f"Во всех применимых сочетаниях: {complete}; частично: {partial}.\n\n"
+                   "| Макрос | Определён | Отдельный рендер | В цепочке | Охвачено сочетаний |\n"
+                   "|---|---:|---:|---:|---:|\n")
         for name, counts in sorted(coverage.items()):
             report += "| `" + name + "` | " + " | ".join(map(str, counts)) + " |\n"
-        report += "\nЧисла — количество сочетаний, а не покрытие ветвей.\n"
+        report += "\nТолько успешные сценарии. Числа — количество сочетаний, а не покрытие ветвей.\n"
     print(report, flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

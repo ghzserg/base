@@ -1,4 +1,5 @@
 """Вложенные макросы и переходы состояния через диспетчер Klipper."""
+import configparser
 import importlib
 import json
 import logging
@@ -20,6 +21,12 @@ class ExecutionTest(MatrixCase):
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             variables_file = Path(path) / "variables.cfg"
             shutil.copy2(tree.data / "variables.cfg", variables_file)
+            variables = configparser.ConfigParser(interpolation=None)
+            variables.read(variables_file)
+            for name, value in self.save_variables.items():
+                variables.set("Variables", name, repr(value))
+            with variables_file.open("w") as output:
+                variables.write(output)
             self.check_execution(m, cfg, tree, directory, screen, variables_file)
 
     def check_execution(self, m, cfg, tree, directory, screen, variables_file):
@@ -172,9 +179,13 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(float(wait["MINIMUM"]), 40.)
             self.assertEqual(heaters["chamber_heater"], 50.)
             calls.clear()
-            with self.assertLogs(level=logging.ERROR), self.assertRaises(host.command_error):
+            reason = ("Недопустимая температура камеры: 60.0" if self.lang == "ru"
+                      else "Invalid chamber temperature: 60.0")
+            before = dict(heaters)
+            with self.expect_command_error(host.command_error, reason, "_T_HEATER"):
                 dispatch.run_script("M191 S50 R60")
             self.assertEqual(calls, [])
+            self.assertEqual(heaters, before)
 
         for state in ("printing", "paused"):
             p["print_stats"]["state"] = state
@@ -202,7 +213,9 @@ class ExecutionTest(MatrixCase):
         for state in ("printing", "paused"):
             p["print_stats"]["state"] = state
             calls.clear()
-            with self.assertLogs(level=logging.ERROR), self.assertRaises(host.command_error):
+            with self.expect_command_error(
+                    host.command_error, "Spaghetti restart is not allowed during printing or pause",
+                    "_SPAGHETTI_RESTART"):
                 dispatch.run_script("_SPAGHETTI_RESTART")
             self.assertEqual(calls, [])
         p["print_stats"]["state"] = "standby"
@@ -212,10 +225,16 @@ class ExecutionTest(MatrixCase):
             for state in ("printing", "paused", "standby"):
                 p["print_stats"]["state"] = state
                 calls.clear()
-                with self.assertLogs(level=logging.ERROR) as log, self.assertRaises(host.command_error):
+                if state in ("printing", "paused"):
+                    reason = ("Остановите печать перед калибровкой" if self.lang == "ru"
+                              else "Stop the print before calibration")
+                else:
+                    reason = "Нужен IFS" if self.lang == "ru" else "IFS is required"
+                with self.expect_command_error(
+                        host.command_error, "IFS_PURGE_TEST: " + reason, "IFS_PURGE_TEST"):
                     dispatch.run_script("IFS_PURGE_TEST FROM=1 TO=2")
                 self.assertEqual(calls, [])
-                self.assertIn("IFS_PURGE_TEST", log.output[0])
+                self.assertEqual(p["print_stats"]["state"], state)
             dispatch.run_script("_A_CHANGE_FILAMENT CHANNEL=2 RESTORE_POSITION=0")
             change, = [params for name, params, _ in calls if name == "_CHANGE_FILAMENT"]
             self.assertEqual(int(change["CHANNEL"]), 2)
@@ -253,8 +272,7 @@ class ExecutionTest(MatrixCase):
             start = "START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210"
             calls.clear()
             fail_bed_wait = True
-            with self.assertLogs(level=logging.WARNING), self.assertRaisesRegex(
-                    host.command_error, "Ошибка нагрева стола"):
+            with self.expect_command_error(host.command_error, "Ошибка нагрева стола"):
                 dispatch.run_script(start)
             self.assertIn("TEMPERATURE_WAIT", [name for name, _, _ in calls])
             self.assertNotIn("TEST_AFTER_START", [name for name, _, _ in calls])
@@ -290,9 +308,12 @@ class ExecutionTest(MatrixCase):
             afc._refresh(1.)
             dispatch.run_script("SET_MAP LANE=lane3 MAP=T0")
             self.assertEqual(json.loads(mapping.read_text()), [3, 2, 3, 4])
-            with self.assertLogs(level=logging.WARNING), self.assertRaisesRegex(
-                    host.command_error, "unknown lane"):
+            with self.assertLogs(level=logging.WARNING) as log, self.assertRaisesRegex(
+                    host.command_error, r"unknown lane"):
                 dispatch.run_script("SET_MAP LANE=lane9 MAP=T0")
+            for record in log.records:
+                self.assertIn("unknown lane", record.getMessage())
+                self.assertIsNone(record.exc_info)
             self.assertEqual(json.loads(mapping.read_text()), [3, 2, 3, 4])
             dispatch.run_script("SET_SPOOL_ID LANE=lane3 SPOOL_ID=27")
             fetch.assert_called_once_with(3, 27)

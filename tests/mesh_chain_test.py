@@ -1,6 +1,4 @@
 """Выполнение цепочки MESH_TEST и проверка остановки при ошибке."""
-import logging
-
 from harness import MatrixCase
 
 
@@ -29,7 +27,12 @@ class MeshChainTest(MatrixCase):
         # не исполняются. KAMP проверяется своей группой.
         boundaries = {"PROBE", "LOAD_CELL_TARE", "KAMP"}
         if self.scenario == "reject":
-            with self.assertLogs(level=logging.ERROR), self.assertRaises(m.error):
+            reason = ("WARNING: Последний probe ВЫШЕ карты стола на 0.700 мм! "
+                      "Используйте SAVE_ZMOD_DATA MESH_TEST=2 для автоматического запуска KAMP при ошибке"
+                      if self.lang == "ru" else
+                      "WARNING: Last probe ABOVE mesh maximum by 0.700 mm! "
+                      "Use SAVE_ZMOD_DATA MESH_TEST=2 to automatically launch KAMP if an error occurs")
+            with self.expect_command_error(m.error, reason, "_MESH_COMPARE"):
                 m.host.execute("_MESH_TEST\n"
                                "SET_GCODE_VARIABLE MACRO=_TEST_POINT "
                                "VARIABLE=temp_z_offset VALUE=9",

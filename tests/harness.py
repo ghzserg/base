@@ -1,6 +1,7 @@
 """Общий стенд регрессионных тестов Z-Mod."""
 import configparser
 import importlib.util
+import logging
 import os
 import re
 import shutil
@@ -9,7 +10,7 @@ import sys
 import tempfile
 import unittest
 from collections import defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -107,7 +108,8 @@ class KlipperHost:
         return self.objects[name]
 
     def invoke_shutdown(self, message):
-        raise self.command_error(message)
+        # Внутренняя авария не является ожидаемой ошибкой команды.
+        raise AssertionError(f"Неожиданный shutdown Klipper: {message}")
 
     def read_config(self, path, included=None):
         # В Klipper 14 read_config не обрабатывает include; используем его
@@ -514,7 +516,9 @@ class MatrixCase(unittest.TestCase):
                  scenario="default", save_variables=None):
         super().__init__()
         self.scenario = scenario
-        self.save_variables = dict(save_variables or {})
+        self.save_variables = deepcopy(save_variables or {})
+        self.rendered = set()
+        self.chained = set()
         self.context = context
         self.profile = profile
         self.lang = lang
@@ -527,14 +531,38 @@ class MatrixCase(unittest.TestCase):
                 f"{'new' if self.new else 'stock'}/{self.scenario}"
                 f" {self.save_variables!r}")
 
+    @contextmanager
+    def expect_command_error(self, error, reason, macro=None):
+        # Klipper оборачивает и ошибки Jinja/Python в CommandError.
+        pattern = re.escape(reason) + r"$"
+        if macro:
+            pattern = (r"^Error evaluating 'gcode_macro " + re.escape(macro)
+                       + r":gcode': .*CommandError: " + pattern)
+        else:
+            pattern = "^" + pattern
+        with self.assertLogs(level=logging.WARNING) as log:
+            try:
+                with self.assertRaisesRegex(error, pattern):
+                    yield
+                for record in log.records:
+                    self.assertRegex(record.getMessage().rstrip(), pattern)
+                    if record.exc_info:
+                        self.assertIsInstance(record.exc_info[1], error)
+                        self.assertEqual(str(record.exc_info[1]), reason)
+                if macro:
+                    self.assertTrue(any(record.levelno >= logging.ERROR
+                                        and record.exc_info for record in log.records))
+            except Exception as exc:
+                exc.add_note("Перехваченный лог:\n" + "\n".join(log.output))
+                raise
+
     def macros(self):
         # Каждый тест получает независимое состояние и копию конфига.
         _, cfg, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
         macro_source = (directory / "extras/gcode_macro.py").read_bytes()
         templates = self.context.compiled_templates[macro_source]
         m = Macros(deepcopy(cfg), self.profile, self.lang, self.new, directory, templates)
-        m.variables.update(self.save_variables)
-        key = (self.profile.name, self.lang, self.screen, self.new)
-        m.host.rendered = self.context.rendered.setdefault(key, set())
-        m.host.chained = self.context.chained.setdefault(key, set())
+        m.variables.update(deepcopy(self.save_variables))
+        m.host.rendered = self.rendered
+        m.host.chained = self.chained
         return m

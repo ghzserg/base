@@ -20,13 +20,13 @@ class StartPrintTest(MatrixCase):
                 line)
             if match:
                 m.host.set_variable("_START_PRINT", *match.groups())
-        values = p["gcode_macro _START_PRINT"]
+        values = dict(p["gcode_macro _START_PRINT"])
         self.assertEqual(values["zbed_temp"], 60.0)
         self.assertEqual(values["zextruder_temp"], 210.0)
         self.assertIs(values["zforce_kamp"], True)
-        with self.assertRaises(m.error):
+        with self.assertRaisesRegex(m.error, r"^Unable to parse 'not_a_literal' as a literal"):
             m.host.set_variable("_START_PRINT", "zbed_temp", "not_a_literal")
-        with self.assertRaises(m.error):
+        with self.assertRaisesRegex(m.error, r"^Unknown gcode_macro variable 'unknown_variable'$"):
             m.host.set_variable("_START_PRINT", "unknown_variable", "1")
         self.assertEqual(p["gcode_macro _START_PRINT"], values)
         main = m.render("_START_PRINT")
