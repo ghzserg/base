@@ -44,6 +44,8 @@ class Ad5xSpecializedTest(MatrixCase):
             for channel in range(4):
                 self.assertEqual(m.render("CHANGE_FILAMENT", CHANNEL=channel),
                                  [f'RESPOND PREFIX="info" MSG="T{channel}"'])
+                self.assertEqual(m.render("_A_CHANGE_FILAMENT", CHANNEL=channel),
+                                 [f'RESPOND PREFIX="info" MSG="T{channel}"'])
         elif self.scenario == "purge":
             self.check_purge(m)
         elif self.scenario == "manual":
@@ -274,6 +276,20 @@ class Ad5xSpecializedTest(MatrixCase):
             self.assertIn(f"TEMPERATURE_WAIT SENSOR=extruder MINIMUM={low-3} MAXIMUM={low+3}", commands)
             self.assertEqual(commands[-3:], ["M106 S0", "G1 Z5 F6000", "M400"])
         self.assertEqual(m.render("_CLEAR_TRAP")[1:], ["CLEAR_NOZZLE"])
+        m.printer["gcode_move"]["homing_origin"] = {"z": 0.35}
+        for mesh in ("", "test_mesh"):
+            m.printer["bed_mesh"] = {"profile_name": mesh}
+            commands = [c.split(";")[0].strip() for c in
+                        m.render("_ORIG_CLEAR_NOZZLE", EXTRUDER_TEMP=240, BED_TEMP=60)]
+            self.assertIn("M140 S60.0", commands)
+            self.assertIn("M104 S240.0 T0", commands)
+            self.assertEqual(commands.count("PROBE"), 2)
+            self.assertEqual(commands.count("_CLEAR_BOARD"), 2)
+            self.assertIn("_SET_GCODE_OFFSET_FAST Z=0 FROM=_ORIG_CLEAR_NOZZLE", commands)
+            self.assertEqual(commands[-1], "_SET_GCODE_OFFSET_FAST Z=0.35 FROM=_ORIG_CLEAR_NOZZLE")
+            self.assertEqual("BED_MESH_CLEAR FROM=_ORIG_CLEAR_NOZZLE" in commands, bool(mesh))
+            if mesh:
+                self.assertEqual(commands[-2], f"BED_MESH_PROFILE LOAD={mesh} FROM=_ORIG_CLEAR_NOZZLE")
 
     def check_purge_lines(self, m):
         expected = {
