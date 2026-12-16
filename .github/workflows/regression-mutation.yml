@@ -5,13 +5,7 @@ on:
     paths:
       - '**.cfg'
       - 'csv/**'
-      - 'tests/historical_test.py'
-      - 'tests/mutation_test.py'
-      - 'tests/module_sensors_test.py'
-      - 'tests/execution_test.py'
-      - 'tests/excluded_fans_test.py'
-      - 'tests/printer_boot.py'
-      - 'tests/harness.py'
+      - 'tests/**'
       - '.github/actions/regression-setup/**'
       - '.github/workflows/regression-mutation.yml'
 

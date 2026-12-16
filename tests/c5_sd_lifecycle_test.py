@@ -31,6 +31,19 @@ C5_SD_MUTATIONS = (
              "success", "C5-Pro", False, "virtual_sdcard.py",
              'self.gcode.run_script_from_command("EXCLUDE_OBJECT_START NAME={}".format(current_object))',
              "pass", "c5.object"),
+    Mutation("c5_afc_sd_identity_map", "искусственная / передача карты AFC",
+             "full_print_afc_keep", "C5-Pro", False, "virtual_sdcard.py",
+             "self.gcode_ex_used_changed[index] = ex",
+             "self.gcode_ex_used_changed[index] = self.gcode_ex_used[index]",
+             "c5.afc_sd_map"),
+    Mutation("c5_afc_sd_ignore_map", "искусственная / выбор физической головы",
+             "full_print_afc_keep", "C5-Pro", False, "virtual_sdcard.py",
+             "if self.need_check_ex or self.no_filament_check_ex:",
+             "if False:", "c5.afc_active"),
+    Mutation("c5_afc_no_cancel_reset", "искусственная / отмена после отказа",
+             "cancel_after_failure_afc_reset", "C5-Pro", False, "zmod_afc.py",
+             "state in ('complete', 'cancelled')",
+             "state == 'complete'", "c5.afc_map"),
 )
 
 
@@ -39,13 +52,21 @@ class C5SdLifecycleTest(MatrixCase):
                  ("cancel_after_failure", {}), ("grab_failure_object", {}),
                  ("full_print", {"disable_priming": 1, "mesh_test": 0,
                                  "force_md5": 0, "clear": "_CLEAR1",
-                                 "remove_filament": 0}))
+                                 "remove_filament": 0}),
+                 ("full_print_afc_keep", {"disable_priming": 1, "mesh_test": 0,
+                                          "force_md5": 0, "clear": "_CLEAR1",
+                                          "remove_filament": 0, "afc": 1, "afc_reset": 0}),
+                 ("full_print_afc_reset", {"disable_priming": 1, "mesh_test": 0,
+                                           "force_md5": 0, "clear": "_CLEAR1",
+                                           "remove_filament": 0, "afc": 1, "afc_reset": 1}),
+                 ("cancel_after_failure_afc_keep", {"afc": 1, "afc_reset": 0}),
+                 ("cancel_after_failure_afc_reset", {"afc": 1, "afc_reset": 1}))
 
     def runTest(self, mutation=None):
         if self.profile.repo != "z_c5pro" or self.screen:
             self.skipTest("Доки управляются Z-Mod на C5/C5 Pro без родного экрана")
         tree, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
-        if mutation is None or mutation.section == "virtual_sdcard.py":
+        if mutation is None or mutation.section in ("virtual_sdcard.py", "zmod_afc.py"):
             m = self.macros()
         else:
             original = self.context.config
@@ -59,8 +80,9 @@ class C5SdLifecycleTest(MatrixCase):
             with patch.object(self.context, "config", config):
                 m = self.macros()
         module_path = DEPS / "z_c5pro/.shell" if self.new else directory / "extras"
-        self.assertEqual((module_path / "zmod_color.py").read_bytes(),
-                         (DEPS / "z_c5pro/.shell/zmod_color.py").read_bytes())
+        for name in ("zmod_color.py", "zmod_afc.py"):
+            self.assertEqual((module_path / name).read_bytes(),
+                             (DEPS / "z_c5pro/.shell" / name).read_bytes())
         package = ModuleType("test_c5_sd_extras")
         package.__path__ = [str(module_path)]
         sys.modules[package.__name__] = package
@@ -68,22 +90,32 @@ class C5SdLifecycleTest(MatrixCase):
             module = importlib.import_module(package.__name__ + ".zmod_color")
             with tempfile.TemporaryDirectory(dir=self.context.work) as path:
                 work = Path(path)
+                if mutation and mutation.section == "zmod_afc.py":
+                    source = module_path / mutation.section
+                    (work / source.name).write_text(mutate_source(source.read_text(), mutation))
+                    package.__path__.insert(0, str(work))
+                afc_module = importlib.import_module(package.__name__ + ".zmod_afc")
                 (work / "general.json").write_text(json.dumps({"serialNumber": "TEST"}))
                 (work / "network.json").write_text(json.dumps({"lanModeCode": "TEST"}))
                 (work / "filament.json").write_text("{}")
                 with patch.multiple(module, FFCONFIG=str(work) + "/",
                                     TYPECONFIG=str(work / "materials.json"),
-                                    FILE_CONFIG=str(work / "file.json")):
-                    self.check_lifecycle(m, tree, directory, module, work, mutation)
+                                    FILE_CONFIG=str(work / "file.json")), \
+                        patch.object(afc_module, "FILE_CONFIG", str(work / "file.json")):
+                    self.check_lifecycle(m, tree, directory, module, work, mutation, afc_module)
         finally:
             for name in tuple(sys.modules):
                 if name == package.__name__ or name.startswith(package.__name__ + "."):
                     sys.modules.pop(name, None)
 
-    def check_lifecycle(self, m, tree, directory, module, work, mutation):
+    def check_lifecycle(self, m, tree, directory, module, work, mutation, afc_module):
         host, cfg, p = m.host, m.config, m.printer
         dispatch = host.dispatch
-        full_print = self.scenario == "full_print"
+        full_print = self.scenario.startswith("full_print")
+        afc_enabled = "_afc_" in self.scenario
+        cancel_after_failure = self.scenario.startswith("cancel_after_failure")
+        assigned = [1, 3, 2, 4]
+        mapping = work / "file.json"
         clock = PrinterClock()
         clock.bind(host.reactor)
         docks = [(290., y) for y in (40., 100., 160., 220.)]
@@ -121,6 +153,8 @@ class C5SdLifecycleTest(MatrixCase):
         color = module.load_config(host.section(cfg, "zmod_color"))
         host.objects["zmod_color"] = color
         color.lang = self.lang
+        if afc_enabled:
+            color.orca_lanes = False
         color.toolhead = model
         color.gcode_move = move
         color.macro_obj = None
@@ -156,7 +190,7 @@ class C5SdLifecycleTest(MatrixCase):
         sd = load_virtual_sd(source, tree, self.context.work).load_config(
             host.section(cfg, "virtual_sdcard"))
         host.objects["virtual_sdcard"] = sd
-        if full_print:
+        if full_print or afc_enabled:
             variables = work / "variables.cfg"
             seed_variables(tree, variables, self.save_variables)
             load_persistent_state(m, tree, directory, variables, self.new)
@@ -180,10 +214,26 @@ class C5SdLifecycleTest(MatrixCase):
 
         marks, responses, counts = [], [], []
         heat_marks = []
+        afc_active_errors = []
         motor_pins = {}
         release_endstops = []
         heaters = ["heater_bed", "extruder", "extruder1", "extruder2", "extruder3"]
         dispatch.register_output_handler(responses.append)
+
+        def check_afc(expected, active, defer_active=False):
+            clock.pause(clock.now + 1.)
+            status = host.objects["AFC"].get_status(clock.now)
+            if json.loads(mapping.read_text()) != expected:
+                raise ContractViolation("c5.afc_map", f"Неверная карта AFC: {mapping.read_text()}")
+            for i in range(1, 5):
+                lane = host.objects[f"AFC_lane lane{i}"].get_status(clock.now)
+                self.assertEqual(lane["map"], [f"T{t}" for t, slot in enumerate(expected) if slot == i])
+                if lane["tool_loaded"] != (i == active):
+                    afc_active_errors.append(f"lane{i}: tool_loaded={lane['tool_loaded']}, ожидалась lane{active}")
+            if active and status["current_lane"] != f"lane{active}":
+                afc_active_errors.append(f"current_lane={status['current_lane']}, ожидалась lane{active}")
+            if afc_active_errors and not defer_active:
+                raise ContractViolation("c5.afc_active", "; ".join(afc_active_errors))
 
         def hardware(gcmd):
             name = gcmd.get_command()
@@ -256,6 +306,10 @@ class C5SdLifecycleTest(MatrixCase):
                 if full_print:
                     self.assertEqual(stats.state, "printing")
                     heat_marks.append(tuple(p[name]["target"] for name in heaters))
+                if afc_enabled:
+                    active = {1: 1, 2: 2, 3: 2, 4: 2, 5: 3, 6: 1}[gcmd.get_int("ID")]
+                    check_afc(assigned if gcmd.get_int("ID") != 6 or not self.save_variables["afc_reset"]
+                              else [1, 2, 3, 4], active, defer_active=True)
 
         for name in ("SET_PIN", "MANUAL_STEPPER",
                      "RESPOND", "M400", "M104", "M140", "SET_HEATER_TEMPERATURE",
@@ -264,7 +318,8 @@ class C5SdLifecycleTest(MatrixCase):
                      "UPDATE_DELAYED_GCODE", "SD_TEST_MARK", "TURN_OFF_HEATERS",
                      "SAVE_VARIABLE", "RUN_SHELL_COMMAND", "_ZMOD_CANCEL_PREPARED",
                      "SET_SKEW", "ZCONTROL_OFF", "M106", "M107",
-                     "SET_INPUT_SHAPER", "TEST_AFTER_START"):
+                     "SET_INPUT_SHAPER", "TEST_AFTER_START") + (
+                         ("SET_PA_ADVANCE", "SET_FAN_M106P2", "SET_FAN_M106") if afc_enabled else ()):
             if name not in dispatch.ready_gcode_handlers:
                 dispatch.register_command(name, hardware)
         aliases = ("PAUSE", "RESUME", "CANCEL_PRINT", "M24", "M25",
@@ -293,8 +348,16 @@ class C5SdLifecycleTest(MatrixCase):
         host.execute("_T_IN T=0\nG90\nM83\nG1 X130 Y130 Z12 F1200\nG92 E7")
         self.assertEqual(color.get_status(clock.now)["active_tool_id"], 0)
         self.assertEqual(model.events, [("grab", 0)])
-        failed_grab = self.scenario not in ("success", "full_print")
-        has_object = self.scenario in ("success", "grab_failure_object", "cancel_after_failure", "full_print")
+        failed_grab = self.scenario != "success" and not full_print
+        has_object = full_print or cancel_after_failure or self.scenario in ("success", "grab_failure_object")
+        if afc_enabled:
+            afc = afc_module.load_config(host.section(cfg, "zmod_afc"))
+            host.objects["zmod_afc"] = afc
+            afc._ready()
+            self.assertTrue(afc.enabled)
+            check_afc([1, 2, 3, 4], 1)
+            host.execute("SET_MAP LANE=lane3 MAP=T1\nSET_MAP LANE=lane2 MAP=T2")
+            check_afc(assigned, 1)
         if failed_grab:
             model.fail_grab = color.retry
         header = "SET_PRINT_STATS_INFO TOTAL_LAYER=10 CURRENT_LAYER=3\nSD_TEST_MARK ID=1\n"
@@ -309,15 +372,25 @@ class C5SdLifecycleTest(MatrixCase):
                       "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=215\n"
                       "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=220\n"
                       "G90\nM83\nG92 E6\nG1 X130 Y130 Z12 E1 F1200\n" + header)
-        change = "T1 ; смена головы\n"
+        first_tool, last_tool = ("T2", "T1") if afc_enabled else ("T1", "T2")
+        change = f"{first_tool} ; смена головы\n"
         after_change = "SD_TEST_MARK ID=2\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=3\n"
         pause_line = "" if failed_grab else "PAUSE\n"
-        tail = "T1\nG1 E1 F300\nSD_TEST_MARK ID=4\nT2\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=5\n"
+        tail = (f"{first_tool}\nG1 E1 F300\nSD_TEST_MARK ID=4\n"
+                f"{last_tool}\nG1 X130 Y130 Z12 F1200\nSD_TEST_MARK ID=5\n")
         if full_print:
             tail += "EXCLUDE_OBJECT_END NAME=PART\nEND_PRINT\n"
         file = work / "c5.gcode"
         file.write_text(header + change + after_change + pause_line + tail, encoding="utf-8")
-        host.execute("M23 c5.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\nSDCARD_ENABLE_FFM ENABLE=1\nM24")
+        host.execute("M23 c5.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\nSDCARD_ENABLE_FFM ENABLE=1")
+        if afc_enabled:
+            # Передаём карту в VirtualSD настоящей командой подготовки C5.
+            host.execute("_T_PREPARE_RESTORE")
+            if (sd.gcode_ex_used_changed[:4] != ["T0", "T2", "T1", "T3"]
+                    or not sd.need_check_ex):
+                raise ContractViolation("c5.afc_sd_map",
+                                        f"Карта VirtualSD: {sd.gcode_ex_used_changed[:4]}, need_check_ex={sd.need_check_ex}")
+        host.execute("M24")
         if failed_grab:
             reason = "Ошибка T_IN после" if self.lang == "ru" else "T_IN Error after"
             with self.assertLogs(level=logging.WARNING) as log:
@@ -335,6 +408,9 @@ class C5SdLifecycleTest(MatrixCase):
             self.assertTrue(sd.change_filament)
         else:
             clock.advance(clock.now)
+            # Не выбрасываем исключение из G-code callback: это shutdown Klipper.
+            if afc_active_errors:
+                raise ContractViolation("c5.afc_active", "; ".join(afc_active_errors))
             self.assertEqual(stats.state, "paused", (stats.error_message, responses[-12:]))
             self.assertEqual([mark[0] for mark in marks], [1, 2, 3], responses[-18:])
             self.assertAlmostEqual(marks[1][1][2], 17.)
@@ -355,7 +431,9 @@ class C5SdLifecycleTest(MatrixCase):
         if not release_endstops or any(value != 1 for value in release_endstops):
             raise ContractViolation("c5.dock_endstop", "Освобождение защёлки без STOP_ON_ENDSTOP=1")
 
-        if self.scenario == "cancel_after_failure":
+        if afc_enabled:
+            check_afc(assigned, 0 if failed_grab else 2)
+        if cancel_after_failure:
             # Отменяем уже приостановленную смену, не искусственно
             # прерываем выполняющийся макрос из того же потока.
             host.execute("CANCEL_PRINT")
@@ -371,6 +449,9 @@ class C5SdLifecycleTest(MatrixCase):
             self.assertEqual(model.home, ["PRESSED"] * 4)
             self.assertEqual(model.grab, ["RELEASED"] * 4)
             self.assertEqual([mark[0] for mark in marks], [1])
+            if afc_enabled:
+                expected = [1, 2, 3, 4] if self.save_variables["afc_reset"] else assigned
+                check_afc(expected, 0)
             events = list(model.events)
             clock.advance(clock.now)
             self.assertEqual(model.events, events)
@@ -382,6 +463,8 @@ class C5SdLifecycleTest(MatrixCase):
             next_file.write_text("T0\nSD_TEST_MARK ID=6\n", encoding="utf-8")
             host.execute("M23 next.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\nM24")
             clock.advance(clock.now)
+            if afc_active_errors:
+                raise ContractViolation("c5.afc_active", "; ".join(afc_active_errors))
             self.assertEqual([mark[0] for mark in marks], [1, 6])
             self.assertEqual(marks[-1][2], 0)
             self.assertIsNone(marks[-1][4])
@@ -395,6 +478,8 @@ class C5SdLifecycleTest(MatrixCase):
         # перечитывается из файла уже с правильным load_channel.
         host.execute("RESUME")
         clock.advance(clock.now)
+        if afc_active_errors:
+            raise ContractViolation("c5.afc_active", "; ".join(afc_active_errors))
         self.assertEqual([mark[0] for mark in marks], [1, 2, 3, 4, 5])
         self.assertEqual(marks[2][1][:3], (130., 130., 12.))
         self.assertEqual(marks[3][2], 1)
@@ -427,6 +512,9 @@ class C5SdLifecycleTest(MatrixCase):
             self.assertIn("_START_PRINT", host.chained)
             self.assertIn("END_PRINT", host.chained)
             self.assertIn("_COMMON_END_PRINT", host.chained)
+            if afc_enabled:
+                expected = [1, 2, 3, 4] if self.save_variables["afc_reset"] else assigned
+                check_afc(expected, 0)
             return
         if self.scenario == "success":
             self.assertEqual([mark[4] for mark in marks], ["PART"] * 5)

@@ -32,6 +32,9 @@ IFS_LIFECYCLE_MUTATIONS = (
     Mutation("ifs_same_no_position_restore", "искусственная / возврат после T",
              "same", "AD5X", False, "gcode_macro END_CHANGE_FILAMENT",
              "_RESTORE_POSITION_AFTER_FILAMENT_CHANGE", "", "ifs.position"),
+    Mutation("ifs_afc_cancel_no_base", "искусственная / отмена печати AFC",
+             "sd_full_print_afc_cancel_reset", "AD5X", False, "gcode_macro CANCEL_PRINT",
+             "CANCEL_PRINT_BASE", "", "ifs.afc_cancel"),
 )
 
 
@@ -50,6 +53,22 @@ class IfsLifecycleTest(MatrixCase):
         ("sd_full_print", {"use_trash_on_print": 1, "disable_priming": 1,
                            "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
                            "load_zoffset": 0, "remove_filament": 0}),
+        ("sd_full_print_afc_keep", {"use_trash_on_print": 1, "disable_priming": 1,
+                                    "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
+                                    "load_zoffset": 0, "remove_filament": 0,
+                                    "afc": 1, "afc_reset": 0}),
+        ("sd_full_print_afc_reset", {"use_trash_on_print": 1, "disable_priming": 1,
+                                     "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
+                                     "load_zoffset": 0, "remove_filament": 0,
+                                     "afc": 1, "afc_reset": 1}),
+        ("sd_full_print_afc_cancel_keep", {"use_trash_on_print": 1, "disable_priming": 1,
+                                           "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
+                                           "load_zoffset": 0, "remove_filament": 0,
+                                           "afc": 1, "afc_reset": 0}),
+        ("sd_full_print_afc_cancel_reset", {"use_trash_on_print": 1, "disable_priming": 1,
+                                            "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
+                                            "load_zoffset": 0, "remove_filament": 0,
+                                            "afc": 1, "afc_reset": 1}),
     )
 
     def runTest(self, mutation=None):
@@ -70,7 +89,7 @@ class IfsLifecycleTest(MatrixCase):
                 m = self.macros()
         tree, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
         module_path = DEPS / "z_ad5x/.shell" if self.new else directory / "extras"
-        for name in ("zmod_color.py", "zmod_ifs.py"):
+        for name in ("zmod_color.py", "zmod_ifs.py", "zmod_afc.py"):
             self.assertEqual((module_path / name).read_bytes(),
                              (DEPS / "z_ad5x/.shell" / name).read_bytes())
         package = ModuleType("test_ifs_lifecycle_extras")
@@ -79,6 +98,7 @@ class IfsLifecycleTest(MatrixCase):
         try:
             color_module = importlib.import_module(package.__name__ + ".zmod_color")
             ifs_module = importlib.import_module(package.__name__ + ".zmod_ifs")
+            afc_module = importlib.import_module(package.__name__ + ".zmod_afc")
             with tempfile.TemporaryDirectory(dir=self.context.work) as path:
                 work = Path(path)
                 native = work / "Adventurer5M.json"
@@ -92,14 +112,15 @@ class IfsLifecycleTest(MatrixCase):
                 material.write_text(json.dumps({"default": ifs_module.DEFAULT_FILAMENT_SETTINGS}))
                 with patch.multiple(color_module, FFCONFIG=str(native), FILE_CONFIG=str(mapping)), \
                         patch.multiple(ifs_module, FFCONFIG=str(native), FILE_CONFIG=str(mapping),
-                                       TYPECONFIG=str(material)):
-                    self.check_lifecycle(m, tree, directory, color_module, ifs_module, native)
+                                       TYPECONFIG=str(material)), \
+                        patch.object(afc_module, "FILE_CONFIG", str(mapping)):
+                    self.check_lifecycle(m, tree, directory, color_module, ifs_module, native, afc_module)
         finally:
             for name in tuple(sys.modules):
                 if name == package.__name__ or name.startswith(package.__name__ + "."):
                     sys.modules.pop(name, None)
 
-    def check_lifecycle(self, m, tree, directory, color_module, ifs_module, native):
+    def check_lifecycle(self, m, tree, directory, color_module, ifs_module, native, afc_module):
         host, p = m.host, m.printer
         dispatch = host.dispatch
         target = 0 if self.scenario in ("same", "forced") else 1
@@ -134,7 +155,12 @@ class IfsLifecycleTest(MatrixCase):
         physical_channel = 2
         failed_feed = False
         sd_scenario = self.scenario.startswith("sd_")
-        full_print = self.scenario == "sd_full_print"
+        full_print = self.scenario.startswith("sd_full_print")
+        afc_enabled = self.scenario.startswith("sd_full_print_afc_")
+        assigned = [2, 4, 1, 3]
+        mapping = native.with_name("file.json")
+        if afc_enabled:
+            color.orca_lanes = False  # Сеть Moonraker вне стенда.
         unload_stuck = self.scenario in ("unload_stuck", "sd_unload_failure")
         adc = SimpleNamespace(get_last_value=lambda: (10., .8 if present else .5))
         color.query_adc = ifs.query_adc = SimpleNamespace(
@@ -170,6 +196,20 @@ class IfsLifecycleTest(MatrixCase):
         # До начала печати уже получен первый штатный F13.
         ifs.ifs_data.update_from_string(exchange("F13"))
 
+        def check_afc(expected, active=None):
+            # Между запросами статуса проходит секунда виртуального времени.
+            clock.pause(clock.now + 1.)
+            status = host.objects["AFC"].get_status(clock.now)
+            if json.loads(mapping.read_text()) != expected:
+                raise ContractViolation("ifs.afc_map", f"Неверная карта AFC: {mapping.read_text()}")
+            for i in range(1, 5):
+                lane = host.objects[f"AFC_lane lane{i}"].get_status(clock.now)
+                self.assertEqual(lane["map"], [f"T{t}" for t, slot in enumerate(expected) if slot == i])
+                if active is not None:
+                    self.assertEqual(lane["tool_loaded"], i == active)
+            if active is not None:
+                self.assertEqual(status["current_lane"], f"lane{active}")
+
         def hardware(gcmd):
             name = gcmd.get_command()
             args = gcmd.get_command_parameters()
@@ -193,6 +233,8 @@ class IfsLifecycleTest(MatrixCase):
                               physical_channel, pause.v_sd.file_position))
                 if full_print:
                     self.assertEqual(stats.state, "printing")
+                    if afc_enabled:
+                        check_afc(assigned, 2 if gcmd.get_int("ID") == 1 else 4)
                     status = model.gcode_move.get_status()
                     print_marks.append((tuple(status["gcode_position"]),
                                         p["extruder"]["target"], p["heater_bed"]["target"],
@@ -274,6 +316,16 @@ class IfsLifecycleTest(MatrixCase):
                 seed_variables(tree, variables, self.save_variables)
                 load_persistent_state(m, tree, directory, variables, self.new)
                 host.objects["zmod"]._handle_ready()
+                if afc_enabled:
+                    mapping.write_text("[1, 2, 3, 4]")
+                    afc = afc_module.load_config(host.section(cfg, "zmod_afc"))
+                    host.objects["zmod_afc"] = afc
+                    afc._ready()
+                    self.assertTrue(afc.enabled)
+                    check_afc([1, 2, 3, 4], 2)
+                    for t, slot in enumerate(assigned):
+                        host.execute(f"SET_MAP LANE=lane{slot} MAP=T{t}")
+                    check_afc(assigned, 2)
                 exclude = load_module(directory, "extras/exclude_object.py").load_config(
                     host.section(cfg, "exclude_object"))
                 host.objects["exclude_object"] = exclude
@@ -352,6 +404,8 @@ class IfsLifecycleTest(MatrixCase):
                 self.assertAlmostEqual(actual, expected)
             self.assertEqual(print_marks[1][1:], print_marks[0][1:])
             self.assertEqual([mark[2] for mark in marks], [2, 4])
+            if afc_enabled:
+                check_afc(assigned, 4)
             self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 1)
             self.assertIn("_PRINT_CLEAR_NOZZLE", host.chained)
             self.assertIn("_START_PRINT", host.chained)
@@ -359,6 +413,26 @@ class IfsLifecycleTest(MatrixCase):
             self.assertEqual(sum(name == "TEST_AFTER_START" for name, _ in calls), 1)
             loads = sum(cmd.startswith("F10 ") for cmd in uart)
             self.assertGreater(loads, 0)
+            if self.scenario.startswith("sd_full_print_afc_cancel_"):
+                host.execute("CANCEL_PRINT")
+                if stats.state != "cancelled":
+                    raise ContractViolation("ifs.afc_cancel", f"После отмены: {stats.state}")
+                self.assertIsNone(sd.current_file)
+                self.assertFalse(sd.is_active())
+                self.assertFalse(pause.is_paused)
+                self.assertFalse(sd.change_filament)
+                self.assertFalse(sd.enable_ffm)
+                self.assertEqual((sd.file_position, sd.file_size), (0, 0))
+                self.assertEqual(p["extruder"]["target"], 0.)
+                self.assertEqual(p["heater_bed"]["target"], 0.)
+                self.assertEqual(tenz.driver.zcontrol, 0)
+                expected = [1, 2, 3, 4] if self.save_variables["afc_reset"] else assigned
+                check_afc(expected)
+                clock.advance(clock.now)
+                self.assertEqual([mark[0] for mark in marks], [1, 2])
+                self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 1)
+                self.assertEqual(sum(cmd.startswith("F10 ") for cmd in uart), loads)
+                return
             host.execute("RESUME")
             pos = model.gcode_move.get_status()["gcode_position"]
             for actual, expected in zip(pos, (100., 110., 12., 1.)):
@@ -382,6 +456,9 @@ class IfsLifecycleTest(MatrixCase):
             self.assertIn("END_PRINT", host.chained)
             self.assertIn("_COMMON_END_PRINT", host.chained)
             self.assertEqual(tenz.driver.zcontrol, 0)
+            if afc_enabled:
+                expected = [1, 2, 3, 4] if self.save_variables["afc_reset"] else assigned
+                check_afc(expected)
             return
         if sd_scenario:
             # Смещения считаются в байтах UTF-8, включая комментарий к T.
