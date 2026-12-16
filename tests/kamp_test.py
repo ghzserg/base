@@ -9,6 +9,10 @@ class KampTest(MatrixCase):
         # KAMP берётся из ветки конкретного принтера. Геометрия синтетическая,
         # размытие отключено, чтобы проверки не зависели от случайных чисел.
         kamp = p["gcode_macro _KAMP_Settings"]
+        # Вызов контейнера настроек не должен менять границы или запускать движение.
+        before = dict(kamp)
+        self.assertEqual(m.render("_KAMP_Settings"), [])
+        self.assertEqual(p["gcode_macro _KAMP_Settings"], before)
         limits = p["configfile"]["settings"]["bed_mesh"]
         x, y = limits["mesh_min"]
         kamp.update(fast=True, fast_x_start=x + 20, fast_y_start=y + 20,
