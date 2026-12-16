@@ -73,11 +73,10 @@ class RussianMessagesTest(MatrixCase):
                     "Используйте SAVE_ZMOD_DATA MESH_TEST=4 для автоматического запуска KAMP при ошибке",
                     "_TEST_POINT"):
                 m.render("_TEST_POINT", X=20, Y=20, Z=m.probe_offset)
-            m.variables["check_md5"] = 1
-            with self.expect_command_error(m.error, "Проверка MD5 завершилась с ошибкой. Печать отменена.",
-                                           "_FINAL_STOP_MD5"):
-                m.host.execute("_FINAL_CHECK_MD5 FILENAME=test.gcode",
-                               external={"RESPOND"}, boundaries={"CANCEL_PRINT"})
+            # Русское сообщение проверяется настоящим Python CHECK_MD5.
+            from md5_file_test import Md5FileTest
+            md5 = Md5FileTest(self.context, self.profile, self.lang, self.screen, self.new)
+            md5.check_macros()
             m.printer["configfile"]["settings"]["virtual_sdcard"] = {"path": "/test/"}
             with self.expect_command_error(m.error, "Ошибка! Имя файла не указано.", "_ZSDCARD_PRINT_FILE"):
                 m.render("_ZSDCARD_PRINT_FILE")
