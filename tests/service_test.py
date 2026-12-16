@@ -200,3 +200,12 @@ class ServiceTest(MatrixCase):
         self.assertLess(client["min_x"], client["max_x"])
         self.assertLess(client["min_y"], client["max_y"])
         self.assertTrue(client["min_x"] <= client["custom_park_x"] <= client["max_x"])
+
+        # Менеджер плагинов получает модель и имя выбранного плагина.
+        for macro, action, params, suffix in (
+                ("PLUGINS", "menu", {}, ""),
+                ("_PLUGIN_TOGGLE", "toggle", {"NAME": "test_plugin"}, " test_plugin"),
+                ("_PLUGIN_UPD", "updates", {"NAME": "test_plugin"}, " test_plugin"),
+                ("_PLUGINS_APPLY", "apply", {}, "")):
+            self.assertEqual(m.render(macro, **params), [
+                f'RUN_SHELL_COMMAND CMD=chroot PARAMS="python3 /usr/data/zmod/zmod/.shell/plugman/plugman.py {action} {client["model"]}{suffix}"'])
