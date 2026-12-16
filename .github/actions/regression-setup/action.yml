@@ -10,13 +10,12 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: '1.7'
+        ref: '77c12ea1b124daf7276c9c9b53ff3b4a3dcd9b33'
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: |
           /.shell/0.sh
-          /.shell/checkMD5.sh
           /.shell/.theme/
           /.shell/.fluidd-theme/
           /.shell/*.py
@@ -36,7 +35,6 @@ runs:
         sparse-checkout-cone-mode: false
         sparse-checkout: |
           /.shell/0.sh
-          /.shell/checkMD5.sh
           /.shell/.theme/
           /.shell/.fluidd-theme/
           /.shell/*.py
@@ -56,7 +54,6 @@ runs:
         sparse-checkout-cone-mode: false
         sparse-checkout: |
           /.shell/0.sh
-          /.shell/checkMD5.sh
           /.shell/.theme/
           /.shell/.fluidd-theme/
           /.shell/*.py
@@ -70,6 +67,21 @@ runs:
           /moonraker.conf
           /translate/en/
           /translate/ru/
+    # На время общего PR устанавливаем проверяемый общий модуль во все
+    # модельные checkout, не затирая возможные модельные изменения.
+    - name: Подготовить общий кандидат Python MD5
+      shell: bash
+      run: |
+        common=.test-deps/z_ff5m/.shell/zmod.py
+        for repo in z_ad5x z_c5pro; do
+          target=.test-deps/$repo/.shell/zmod.py
+          if ! cmp -s "$common" "$target"; then
+            test "$(git hash-object "$target")" = ac456db83c65cb954ce27676690646ffa115ef42
+            cp "$common" "$target"
+          fi
+          cmp "$common" "$target"
+          sed -i '/^\[gcode_shell_command check_md5\]$/,/^$/d' ".test-deps/$repo/shell.cfg"
+        done
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod
@@ -104,6 +116,7 @@ runs:
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/gcode_arcs.py
           /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py
@@ -131,6 +144,7 @@ runs:
           /klippy/configfile.py
           /klippy/gcode.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/gcode_arcs.py
           /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
           /klippy/extras/pause_resume.py

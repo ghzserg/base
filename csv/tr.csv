@@ -172,6 +172,7 @@ Material selection for loading;Yükleme için malzeme seçimi
 Material selection;Malzeme seçimi
 Maximum map: %.3f mm | Last probe: %.3f mm;Maksimum harita: %.3f mm | Son prob: %.3f mm
 MD5 check failed. Print canceled.;MD5 kontrolü başarısız oldu. Yazdırma iptal edildi.
+Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.;Desteklenmeyen komutlar: {commands}. Orca'da yay yaklaşımı ve Z-Hop ayarlarını kontrol edin.
 MD5 check started;MD5 kontrolü başlatıldı
 MD5: disabled;MD5: devre dışı
 MD5: enabled;MD5: etkin

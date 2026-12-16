@@ -43,5 +43,4 @@ class StartOptionsTest(MatrixCase):
                          self.profile.repo != "z_c5pro" and not self.screen
                          and m.variables.get("load_zoffset", 1) == 1)
         self.assertEqual("CHECK_MD5 DELETE=True" in commands,
-                         m.variables.get("force_md5", 1) == 1
-                         and m.variables.get("check_md5", 0) == 0)
+                         m.variables.get("force_md5", 1) == 1)

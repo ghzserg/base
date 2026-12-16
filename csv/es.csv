@@ -172,6 +172,7 @@ Material selection for loading;Selección de material para carga
 Material selection;Selección de material
 Maximum map: %.3f mm | Last probe: %.3f mm;Máximo de la malla: %.3f mm | Última sonda: %.3f mm
 MD5 check failed. Print canceled.;Verificación MD5 fallida. Impresión cancelada.
+Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.;Comandos no compatibles: {commands}. Comprueba los ajustes de aproximación de arcos y Z-Hop en Orca.
 MD5 check started;Verificación MD5 iniciada
 MD5: disabled;MD5: deshabilitado
 MD5: enabled;MD5: habilitado

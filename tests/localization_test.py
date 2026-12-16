@@ -1,9 +1,11 @@
 """Проверка локализации отдельно от аппаратной матрицы."""
 from collections import Counter
+import csv
+import re
 
 from jinja2 import nodes
 
-from harness import KlipperHost, MatrixCase, klipper_dir
+from harness import BASE, KlipperHost, MatrixCase, klipper_dir
 from module_color_test import ModuleColorTest
 
 
@@ -24,12 +26,23 @@ class TranslationTest(MatrixCase):
                          {p.name for p in translated.glob("*.cfg")})
         host = KlipperHost(klipper_dir(self.profile, True))
         reader = host.configfile.ConfigFileReader()
+        with (BASE / "csv" / (self.lang + ".csv")).open(encoding="utf-8") as source:
+            translations = {row[0].strip(): row[1].strip()
+                            for row in csv.reader(source, delimiter=";") if len(row) >= 2}
         count = 0
         for path in paths:
             original = reader.build_fileconfig(path.read_text(), str(path))
             target = translated / path.name
             config = reader.build_fileconfig(target.read_text(), str(target))
             self.assertEqual(config.sections(), original.sections(), str(target))
+            if path.name == "base.cfg":
+                for key in ("missing", "verified", "mismatch", "deleted", "failed", "unsupported"):
+                    option = "md5_" + key
+                    before = original.get("zmod", option, raw=True)
+                    after = config.get("zmod", option, raw=True)
+                    self.assertEqual(after, translations[before], option)
+                    self.assertEqual(Counter(re.findall(r"\{\w+\}", before)),
+                                     Counter(re.findall(r"\{\w+\}", after)), option)
             env = host.macro.PrinterGCodeMacro(host.section(config, "printer")).env
             for section in original.sections():
                 self.assertEqual(config.options(section), original.options(section), section)
@@ -73,11 +86,10 @@ class RussianMessagesTest(MatrixCase):
                     "Используйте SAVE_ZMOD_DATA MESH_TEST=4 для автоматического запуска KAMP при ошибке",
                     "_TEST_POINT"):
                 m.render("_TEST_POINT", X=20, Y=20, Z=m.probe_offset)
-            m.variables["check_md5"] = 1
-            with self.expect_command_error(m.error, "Проверка MD5 завершилась с ошибкой. Печать отменена.",
-                                           "_FINAL_STOP_MD5"):
-                m.host.execute("_FINAL_CHECK_MD5 FILENAME=test.gcode",
-                               external={"RESPOND"}, boundaries={"CANCEL_PRINT"})
+            # Русское сообщение проверяется настоящим Python CHECK_MD5.
+            from md5_file_test import Md5FileTest
+            md5 = Md5FileTest(self.context, self.profile, self.lang, self.screen, self.new)
+            md5.check_macros()
             m.printer["configfile"]["settings"]["virtual_sdcard"] = {"path": "/test/"}
             with self.expect_command_error(m.error, "Ошибка! Имя файла не указано.", "_ZSDCARD_PRINT_FILE"):
                 m.render("_ZSDCARD_PRINT_FILE")

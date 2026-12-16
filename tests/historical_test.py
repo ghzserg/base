@@ -89,11 +89,6 @@ MUTATIONS = (
              "AD5M-switch", False, "gcode_macro GET_ZMOD_DATA",
              "printer.save_variables.variables.get('clear', \"LINE_PURGE\")",
              "printer.save_variables.variables['clear']|default(\"LINE_PURGE\")", "clear.report"),
-    Mutation("md5_default_delete", "base#43 / 2dd130d", "md5_default",
-             "AD5M-switch", False, "gcode_macro CHECK_MD5",
-             '{% set delete = params.DELETE|default("False")|string %}',
-             "{% if 'DELETE' in params %}{% set delete = params.DELETE|default(\"False\")|string %}{% endif %}",
-             "md5.default"),
     Mutation("start_print_check_undefined_delete", "base#42 / a5c6bf9", "md5_default",
              "AD5M-switch", False, "gcode_macro _CHECK_START_PRINT",
              r'''RUN_SHELL_COMMAND CMD=check_start_print PARAMS={'"%s"' % (filename.replace("'", "\\\'").replace(" ", "\ "))}''', r'''RUN_SHELL_COMMAND CMD=check_start_print PARAMS={'"%s %s"' % (filename.replace("'", "\\\'").replace(" ", "\ "), delete)}''', "md5.start_params"),
@@ -204,10 +199,6 @@ UPDATE_DELAYED_GCODE ID=turn_off_extruder_t{T} DURATION={timeout_seconds}
     Mutation("cancel_heaters", "искусственная", "stop_heaters",
              "AD5M-switch", False, "gcode_macro _STOP",
              "TURN_OFF_HEATERS", "# TURN_OFF_HEATERS", "stop.heaters"),
-    Mutation("md5_cancel", "искусственная", "md5_cancel",
-             "AD5M-switch", False, "gcode_macro _FINAL_CHECK_MD5",
-             "CANCEL_PRINT\n_FINAL_STOP_MD5", "# CANCEL_PRINT\n_FINAL_STOP_MD5",
-             "md5.cancel", 5),
     Mutation("filament_sensor_restore", "искусственная", "filament_sensor",
              "AD5M-switch", False, "gcode_macro LOAD_FILAMENT",
              "_ENABLE_SENSOR", "# _ENABLE_SENSOR", "filament.sensor"),
@@ -292,7 +283,7 @@ class HistoricalTest(MatrixCase):
         # Один проход по конфигурации, независимое состояние каждого контракта.
         checks = ["md5_default", "movement", "mesh_retract", "mesh_offset",
                   "prepare_params", "mcu_force", "motion_limits", "stop_heaters",
-                  "md5_cancel", "filament_sensor", "clear_default"]
+                  "filament_sensor", "clear_default"]
         if self.profile.repo in ("z_ff5m", "z_ad5x"):
             checks.append("pause_timer")
         if self.profile.repo == "z_ad5x" and not self.screen:
@@ -460,9 +451,6 @@ class HistoricalTest(MatrixCase):
                      "clear.invalid", "Не восстановлен несуществующий алгоритм")
 
     def check_md5_default(self, m):
-        self.require('RUN_SHELL_COMMAND CMD=check_md5 PARAMS="test.gcode False"'
-                     in m.render("CHECK_MD5", FILENAME="test.gcode"),
-                     "md5.default", "Без DELETE файл не удаляется")
         self.require(m.render("_CHECK_START_PRINT", FILENAME="test.gcode") ==
                      ['RUN_SHELL_COMMAND CMD=check_start_print PARAMS="test.gcode"'],
                      "md5.start_params", "check_start_print получил лишний параметр")
@@ -616,18 +604,6 @@ class HistoricalTest(MatrixCase):
         commands = m.render("_STOP")
         self.require("TURN_OFF_HEATERS" in commands and "M140 S0" in commands and "M104 S0 T0" in commands,
                      "stop.heaters", "Не отключены все нагреватели")
-
-    def check_md5_cancel(self, m):
-        for code in (0, 1, 2, 6, 7):
-            m.variables["check_md5"] = code
-            commands = m.render("_FINAL_CHECK_MD5", FILENAME="test.gcode")
-            self.require("CANCEL_PRINT" in commands and "_FINAL_STOP_MD5" in commands
-                         and commands.index("CANCEL_PRINT") < commands.index("_FINAL_STOP_MD5"),
-                         "md5.cancel", f"Ошибка MD5 {code} не отменяет печать")
-        for code in (3, 4, 5, 8):
-            m.variables["check_md5"] = code
-            self.require("CANCEL_PRINT" not in m.render("_FINAL_CHECK_MD5", FILENAME="test.gcode"),
-                         "md5.accept", f"Допустимый результат {code} отменяет печать")
 
     def check_filament_sensor(self, m):
         m.printer["configfile"]["settings"]["extruder"] = {"max_extrude_only_velocity": 10.}

@@ -172,6 +172,7 @@ Material selection for loading;로드용 재료 선택
 Material selection;재료 선택
 Maximum map: %.3f mm | Last probe: %.3f mm;최대 맵: %.3f mm | 마지막 프로브: %.3f mm
 MD5 check failed. Print canceled.;MD5 검사 실패. 인쇄 취소됨
+Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.;지원되지 않는 명령: {commands}. Orca에서 호 근사 및 Z-Hop 설정을 확인하세요.
 MD5 check started;MD5 검사 시작됨
 MD5: disabled;MD5: 비활성화
 MD5: enabled;MD5: 활성화
