@@ -173,5 +173,45 @@ class Md5FileTest(MatrixCase):
 
     def check_macros(self):
         m = self.macros()
+        host = m.host
         self.assertEqual(m.render("_CHECK_START_PRINT", FILENAME="test.gcode"),
                          ['RUN_SHELL_COMMAND CMD=check_start_print PARAMS="test.gcode"'])
+        _, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
+        with tempfile.TemporaryDirectory(dir=self.context.work) as path:
+            work = Path(path)
+            variables = work / "variables.cfg"
+            variables.write_text("[Variables]\ncheck_md5 = 0\nother = 42\n")
+            m.config.set("save_variables", "filename", str(variables))
+            host.objects["aio_executor"] = SimpleNamespace(
+                allocate_executor=lambda _: SimpleNamespace(
+                    submit=lambda func, *args, **kwargs: func(*args, **kwargs)))
+            save = load_module(directory, "extras/save_variables.py").load_config(
+                host.section(m.config, "save_variables"))
+            host.objects["save_variables"] = save
+            namespace = {}
+            source = (DEPS / "z_ff5m" / ".shell/zmod.py").read_text()
+            exec(compile(source, "zmod.py", "exec"), namespace)
+            module = namespace["zmod"].__new__(namespace["zmod"])
+            module.gcode = host.dispatch
+            module.lang = "en"
+            module.sdcard_dirname = str(work)
+            module.reactor = SimpleNamespace(monotonic=lambda: 0.0, NOW=0,
+                                             pause=lambda _: None)
+            host.dispatch.register_command("CHECK_MD5", module.cmd_CHECK_MD5)
+            for check, reject in (("valid", False), ("corrupt_delete", True),
+                                  ("valid", False)):
+                host.execute("SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")
+                name = self.make_file(work, check)
+                command = f'CHECK_MD5 FILENAME="{name}" DELETE=True\nTEST_MD_MARK'
+                boundaries = {"TEST_MD_MARK", "CANCEL_PRINT"}
+                if reject:
+                    with self.expect_command_error(m.error, "MD5 mismatch", "CHECK_MD5"):
+                        host.execute(command, boundaries=boundaries)
+                else:
+                    host.execute(command, boundaries=boundaries)
+                self.assertEqual(save.allVariables["check_md5"], int(not reject))
+                self.assertEqual(save.allVariables["other"], 42)
+                self.assertEqual(name.exists(), not reject)
+                commands = [entry[1] for entry in host.trace]
+                self.assertEqual(commands.count("CANCEL_PRINT"), int(reject))
+                self.assertEqual("TEST_MD_MARK" in commands, not reject)
