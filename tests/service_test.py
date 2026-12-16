@@ -146,3 +146,39 @@ class ServiceTest(MatrixCase):
         remote.reset_mock()
         self.assertEqual(m.render("SET_ACTIVE_SPOOL"), [])
         remote.assert_not_called()
+
+        # Пустые совместимые команды не должны запускать движение или shell.
+        for macro in ("TIMELAPSE_TAKE_FRAME", "_CANCEL_PRINT"):
+            self.assertEqual(m.render(macro), [])
+        # Состояние экрана должно соответствовать выбранному режиму.
+        self.assertEqual(m.printer["gcode_macro _SCREEN"]["screen"], self.screen)
+        self.assertEqual(m.render("_SCREEN"), [])
+
+        # Служебный макрос хранит прогресс уведомлений, сам ничего не отправляет.
+        notify = m.printer["gcode_macro _NOTIFY_ON_PERCENT"]
+        self.assertEqual(notify["notified_percent"], 0)
+        self.assertEqual(notify["last_percent"], 0)
+        m.host.set_variable("_NOTIFY_ON_PERCENT", "notified_percent", 40)
+        m.host.set_variable("_NOTIFY_ON_PERCENT", "last_percent", 42)
+        self.assertEqual(m.render("_NOTIFY_ON_PERCENT"), [])
+        notify = m.printer["gcode_macro _NOTIFY_ON_PERCENT"]
+        self.assertEqual(notify["notified_percent"], 40)
+        self.assertEqual(notify["last_percent"], 42)
+
+        # Перезагрузка диалога сохраняет номер страницы; сброс возвращает мастера настройки.
+        self.assertEqual(m.render("_GLOBAL_RELOAD"), ["_GLOBAL N=1"])
+        self.assertEqual(m.render("_GLOBAL_RELOAD", N=3), ["_GLOBAL N=3"])
+        commands = m.render("_RESET_ZMOD")
+        self.assertEqual(commands[0], 'RESPOND TYPE=command MSG="action:prompt_end"')
+        self.assertIn("SAVE_VARIABLE VARIABLE=print_leveling VALUE=0", commands[1:-5])
+        self.assertEqual("SAVE_VARIABLE VARIABLE=load_zoffset VALUE=1" in commands[1:-5],
+                         not bool(client["c5pro"]))
+        self.assertEqual("SAVE_VARIABLE VARIABLE=klipper_c5 VALUE=1" in commands[1:-5],
+                         bool(client["c5pro"]))
+        self.assertTrue(all(c.startswith("SAVE_VARIABLE VARIABLE=") for c in commands[1:-1]))
+        self.assertEqual(commands[-5:], [
+            "SAVE_VARIABLE VARIABLE=skip_lang VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_global VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_plugins VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_recommend VALUE=0",
+            "REBOOT"])
