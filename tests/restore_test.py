@@ -39,3 +39,11 @@ class RestoreTest(MatrixCase):
         profile = "MESH_DATA" if self.screen else "auto"
         self.assertEqual(m.render("_ZRESTORE_MESH_TEST", MESH="missing")[-1],
                          f"BED_MESH_PROFILE LOAD={profile} FROM=_ZRESTORE_MESH_TEST")
+
+        # После восстановления AD5X возвращает штатный канал и перечитывает цвета.
+        if m.config.has_section("gcode_macro _AFTER_RESTORE"):
+            client = p["gcode_macro _CLIENT_VARIABLE"]
+            self.assertEqual(m.render("_AFTER_RESTORE"), [
+                "SDCARD_ENABLE_FFM ENABLE=1",
+                "SDCARD_SET_CHANNEL CHANNEL=98",
+                "GET_ZCOLOR SILENT=1"] if client["ad5x"] else [])
