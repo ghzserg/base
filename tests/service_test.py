@@ -153,3 +153,13 @@ class ServiceTest(MatrixCase):
         # Состояние экрана должно соответствовать выбранному режиму.
         self.assertEqual(m.printer["gcode_macro _SCREEN"]["screen"], self.screen)
         self.assertEqual(m.render("_SCREEN"), [])
+
+        # Служебный макрос хранит прогресс уведомлений, сам ничего не отправляет.
+        notify = m.printer["gcode_macro _NOTIFY_ON_PERCENT"]
+        self.assertEqual(notify["notified_percent"], 0)
+        self.assertEqual(notify["last_percent"], 0)
+        m.host.set_variable("_NOTIFY_ON_PERCENT", "notified_percent", 40)
+        m.host.set_variable("_NOTIFY_ON_PERCENT", "last_percent", 42)
+        self.assertEqual(m.render("_NOTIFY_ON_PERCENT"), [])
+        self.assertEqual(notify["notified_percent"], 40)
+        self.assertEqual(notify["last_percent"], 42)
