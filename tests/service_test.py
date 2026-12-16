@@ -164,3 +164,14 @@ class ServiceTest(MatrixCase):
         notify = m.printer["gcode_macro _NOTIFY_ON_PERCENT"]
         self.assertEqual(notify["notified_percent"], 40)
         self.assertEqual(notify["last_percent"], 42)
+
+        # Перезагрузка диалога сохраняет номер страницы; сброс возвращает мастера настройки.
+        self.assertEqual(m.render("_GLOBAL_RELOAD"), ["_GLOBAL N=1"])
+        self.assertEqual(m.render("_GLOBAL_RELOAD", N=3), ["_GLOBAL N=3"])
+        self.assertEqual(m.render("_RESET_ZMOD"), [
+            'RESPOND TYPE=command MSG="action:prompt_end"',
+            "SAVE_VARIABLE VARIABLE=skip_lang VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_global VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_plugins VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_recommend VALUE=0",
+            "REBOOT"])
