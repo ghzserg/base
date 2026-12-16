@@ -5,17 +5,30 @@ from harness import MatrixCase
 
 
 class Ad5xSpecializedTest(MatrixCase):
-    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}))
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario != "slots"):
+        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board")):
             self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
         m = self.macros()
         p = m.printer
         p["print_stats"].update(state="standby", info={"current_layer": 1})
         p["toolhead"].update(homed_axes="xyz", extruder="extruder")
         p["extruder"] = {"target": 205.0}
-        if self.scenario == "slots":
+        if self.scenario == "clean_board":
+            p["probe"] = {"last_z_result": 1.0, "last_probe_position": {"z": 0.75}}
+            p["configfile"]["settings"]["probe"] = {"z_offset": 0.25}
+            commands = m.render("_CLEAR_BOARD")
+            self.assertEqual(commands[:4], [
+                'RESPOND PREFIX="info" MSG="Z-probe=1.0"',
+                "M106 P0 S255", "G92 E0", "G1 X90 Y-3 F6000"])
+            self.assertEqual([c for c in commands if c.startswith("G1 Z")],
+                             ["G1 Z1.15 F3000", "G1 Z1.05 F3000"])
+            self.assertEqual([c.split()[:2] for c in commands if c.startswith(("G1 X", "G1 Y"))],
+                             [["G1", axis] for axis in
+                              ("X90", "X130", "Y-5", "X90", "Y-3",
+                               "X130", "Y-5", "X90", "Y-3", "X110")])
+        elif self.scenario == "slots":
             for slot in range(1, 5):
                 self.assertEqual(m.render("SET_EXTRUDER_SLOT", SLOT=slot),
                                  [f"_SET_EXTRUDER_SLOT SLOT={slot}"])
