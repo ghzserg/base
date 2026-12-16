@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: '1.7'
+        ref: python-md5
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
