@@ -60,7 +60,7 @@ class KampTest(MatrixCase):
         self.assertEqual(xy, f"G0 X{px - 5.} Y{py - 5.} F3000.0")
         self.assertLess(park.index("G0 Z5.0"), park.index(xy))
         self.assertIn("_LINE_PURGE", m.render("LINE_PURGE"))
-        p["configfile"]["settings"]["extruder"]["max_extrude_cross_section"] = 5.
+        p["configfile"]["settings"].setdefault("extruder", {})["max_extrude_cross_section"] = 5.
         purge = m.render("_LINE_PURGE")
         self.assertIn(f"G0 X{px + 10.} Y{py - 5.}", purge)
         self.assertTrue(any(c.startswith(f"G1 X{px + 30.} E20.0 ") for c in purge))
