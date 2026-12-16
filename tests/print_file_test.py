@@ -1,5 +1,9 @@
 """Реальные файлы G-code и 3MF: сканирование, выбор платы и контроль целостности."""
 import hashlib
+import importlib
+import sys
+from types import ModuleType
+from unittest.mock import patch
 import json
 import tempfile
 from pathlib import Path
@@ -21,22 +25,30 @@ FILE_MUTATIONS = (
     Mutation("file_wrong_plate_colors", "искусственная / цвета платы", "archive",
              "AD5X", False, "zmod.py",
              "if idx == plate:", "if True:", "file.archive"),
+    Mutation("color_ignore_material", "искусственная / материал", "colors",
+             "AD5X", False, "zmod_color.py",
+             "if (slot['Material'].casefold() == file_color[2].casefold()):", "if True:", "file.colors"),
+    Mutation("color_choose_farthest", "искусственная / цвет", "colors",
+             "C5-Pro", False, "zmod_color.py",
+             "if this_color_difference < closest_slot_difference:", "if closest_slot is None:", "file.colors"),
 )
 
 
 class PrintFileTest(MatrixCase):
     def runTest(self):
-        for check in ("header", "scan", "archive", "corrupt"):
+        for check in ("header", "scan", "archive", "corrupt", "colors"):
             self.run_contract(check)
 
     def run_contract(self, check, mutation=None):
+        if check == "colors" and self.profile.repo == "z_ff5m":
+            return
         _, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
         source = DEPS / self.profile.repo / ".shell/zmod.py"
         module_path = source.parent if self.new else directory / "extras"
         self.assertEqual((module_path / "zmod.py").read_bytes(), source.read_bytes())
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             work = Path(path)
-            if mutation:
+            if mutation and mutation.section == "zmod.py":
                 (work / "zmod.py").write_text(mutate_source(source.read_text(), mutation))
                 module_path = work
             module = load_module(module_path, "zmod.py")
@@ -116,6 +128,9 @@ class PrintFileTest(MatrixCase):
                 require(target.exists(), False)
                 require(calls, [])
                 return
+            if check == "colors":
+                self.check_colors(mod, command, work, name, directory, mutation, require)
+                return
             require(mod.get_plates(name), [1, 3])
             require(mod.get_plate(command(PLATE=2), name), 3)
             require(mod.get_plate(command(PLATE=4), name), 1)
@@ -124,3 +139,63 @@ class PrintFileTest(MatrixCase):
             require(target.read_bytes(), payload)
             require(calls, [bounds(15, 16, 35, 36, "ZEXCLUDE_MF")])
             self.assertRaises(ValueError, mod._3mf_path, "../outside.3mf")
+
+    def check_colors(self, mod, command, work, name, directory, mutation, require):
+        source = DEPS / self.profile.repo / ".shell/zmod_color.py"
+        module_path = source.parent if self.new else directory / "extras"
+        self.assertEqual((module_path / "zmod_color.py").read_bytes(), source.read_bytes())
+        package = ModuleType("test_file_color_extras")
+        package.__path__ = [str(module_path)]
+        if mutation:
+            (work / "zmod_color.py").write_text(mutate_source(source.read_text(), mutation))
+            package.__path__.insert(0, str(work))
+        sys.modules[package.__name__] = package
+        try:
+            module = importlib.import_module(package.__name__ + ".zmod_color")
+            color = module.zmod_color.__new__(module.zmod_color)
+            color.lang = self.lang
+            color.zmod = mod
+            color.save_variables = SimpleNamespace(allVariables={"scan_file_colors": 1})
+            color.printer = SimpleNamespace(lookup_object=lambda *args: color.save_variables)
+            color._t = lambda key, *args: key
+            slots = [{"ID": "1", "HEX": "FF0000", "Material": "PETG"},
+                     {"ID": "2", "HEX": "0000FF", "Material": "PLA"},
+                     {"ID": "3", "HEX": "FF0000", "Material": "PLA"},
+                     {"ID": "4", "HEX": "FFFFFF", "Material": "PETG"}]
+            original = json.loads(json.dumps(slots))
+
+            def assign(filename, plate, expected, mapping):
+                found, color.file_colors, plates = color.get_used_colors(
+                    command(FILENAME=filename, AUTO_ASSIGN=1), plate)
+                require(found, True)
+                require(color.file_colors, expected)
+                tools = [1, 1, 4, 4]
+                flags = color.get_auto_tool_assignments(None, tools, slots, [], False)
+                require(tools, mapping)
+                require(flags, module.AUTO_ASSIGN_ANY_SUCCESS)
+                require(slots, original)
+                require(plates, [1, 3] if filename.endswith(".3mf") else [1])
+
+            assign(name, 3, [(0, "#FF0000", "PLA"), (1, "#0000FF", "PLA")], [3, 2, 4, 4])
+            assign(name, 1, [(0, "#FFFFFF", "PETG")], [4, 1, 4, 4])
+            # Подменяем только абсолютный путь принтера, читаем настоящий файл.
+            real_open = open
+            def local_open(path, *args, **kwargs):
+                prefix = "/usr/data/gcodes/"
+                if str(path).startswith(prefix):
+                    path = work / str(path)[len(prefix):]
+                return real_open(path, *args, **kwargs)
+
+            with patch.object(module, "open", local_open, create=True):
+                (work / "colors.gcode").write_text(
+                    "; filament_colour = #ff0000;#0000ff;#ffffff\n"
+                    "; filament_type = PLA;PLA;PETG\n"
+                    + "; thumbnail\n" * 3100 + "T0\nT1\nT0\n")
+                assign("colors.gcode", 1, [(0, "#ff0000", "pla"), (1, "#0000ff", "pla")], [3, 2, 4, 4])
+                (work / "colors.gcode").write_text(
+                    "; zmod_color_data = 2|#ff0000,#0000ff,#ffffff|pla,pla,petg\nT0\n")
+                assign("colors.gcode", 1, [(2, "#ffffff", "petg")], [1, 1, 4, 4])
+        finally:
+            for key in tuple(sys.modules):
+                if key == package.__name__ or key.startswith(package.__name__ + "."):
+                    sys.modules.pop(key, None)
