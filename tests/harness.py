@@ -173,7 +173,11 @@ class KlipperHost:
         self.status[section] = macro.variables
 
     def render(self, name, params):
-        macro = self.objects["gcode_macro " + name]
+        # Klipper определяет имя команды через split(), включая секции с двойным пробелом.
+        section = next(section for section in self.objects
+                       if section.startswith("gcode_macro ")
+                       and section.split()[1].upper() == name.upper())
+        macro = self.objects[section]
         params = {key: str(value) for key, value in params.items()}
         line = " ".join([name] + [f"{key}={value}" for key, value in params.items()])
         command = self.gcode.GCodeCommand(self.dispatch, name, line, params, False)
