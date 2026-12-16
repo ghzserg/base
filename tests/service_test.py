@@ -1,4 +1,7 @@
 """Камера, обслуживание и сетевые команды: проверка G-code без запуска shell."""
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 from harness import MatrixCase
 
 
@@ -131,3 +134,15 @@ class ServiceTest(MatrixCase):
             self.assertTrue(all(c.startswith('RESPOND PREFIX="info"') for c in commands))
             self.assertIn("Spiral/Auto Z-Hop", commands[0])
             self.assertIn("Normal or Sloped", commands[1])
+
+        # Moonraker — внешняя граница, проверяем точный RPC и аргументы.
+        remote = Mock()
+        m.host.objects["webhooks"] = SimpleNamespace(call_remote_method=remote)
+        self.assertEqual(m.render("SET_ACTIVE_SPOOL", ID=42), [])
+        remote.assert_called_once_with("spoolman_set_active_spool", spool_id=42)
+        remote.reset_mock()
+        self.assertEqual(m.render("CLEAR_ACTIVE_SPOOL"), [])
+        remote.assert_called_once_with("spoolman_set_active_spool", spool_id=None)
+        remote.reset_mock()
+        self.assertEqual(m.render("SET_ACTIVE_SPOOL"), [])
+        remote.assert_not_called()
