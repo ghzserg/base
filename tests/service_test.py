@@ -111,3 +111,23 @@ class ServiceTest(MatrixCase):
             with self.expect_command_error(m.error, "Spaghetti restart is not allowed during printing or pause",
                                            "_SPAGHETTI_RESTART"):
                 m.render("_SPAGHETTI_RESTART")
+
+        # Публичные команды управления плагинами и глобальными параметрами.
+        for macro, operation in (("ENABLE_PLUGIN", "Enable"),
+                                 ("DISABLE_PLUGIN", "Disable")):
+            self.assertEqual(m.render(macro),
+                             [f'RUN_SHELL_COMMAND CMD=plugins PARAMS="recommend {operation}"'])
+            self.assertEqual(m.render(macro, NAME="test_plugin"),
+                             [f'RUN_SHELL_COMMAND CMD=plugins PARAMS="test_plugin {operation}"'])
+        for macro in ("ENABLE_EXTRA_PLUGINS", "DISABLE_EXTRA_PLUGINS"):
+            self.assertEqual(m.render(macro), ["PLUGINS"])
+        self.assertEqual(m.render("GLOBAL"), ["_GLOBAL"])
+        # Старый Klipper AD5M не поддерживает выбор плоскости для Spiral Z-Hop.
+        if m.config.has_section("gcode_macro _G17"):
+            for macro in ("G17", "G18", "G19"):
+                self.assertEqual(m.render(macro), ["_G17"])
+            commands = m.render("_G17")
+            self.assertEqual(len(commands), 2)
+            self.assertTrue(all(c.startswith('RESPOND PREFIX="info"') for c in commands))
+            self.assertIn("Spiral/Auto Z-Hop", commands[0])
+            self.assertIn("Normal or Sloped", commands[1])
