@@ -36,11 +36,13 @@ class StartPrintTest(MatrixCase):
         self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0", m.render("_START_MESH"))
 
         # Проверяем реальный макрос во всех сочетаниях флагов.
-        for force in (0, 1):
-            for checked in (0, 1):
-                with self.subTest(force_md5=force, check_md5=checked):
-                    m.variables["force_md5"] = force
-                    m.variables["check_md5"] = checked
-                    commands = m.render("_START_PRINT")
-                    self.assertEqual(commands.count("CHECK_MD5 DELETE=True"),
-                                     int(force == 1 and checked == 0))
+        for filename in ("regression.gcode", "unzip/regression.gcode", "3mf_print/regression.gcode"):
+            p["virtual_sdcard"]["file_path"] = filename
+            for force in (0, 1):
+                for checked in (0, 1):
+                    with self.subTest(filename=filename, force_md5=force, check_md5=checked):
+                        m.variables["force_md5"] = force
+                        m.variables["check_md5"] = checked
+                        commands = m.render("_START_PRINT")
+                        self.assertEqual(commands.count("CHECK_MD5 DELETE=True"),
+                                         int(filename == "regression.gcode" and force == 1 and checked == 0))
