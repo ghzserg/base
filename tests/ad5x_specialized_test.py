@@ -1,0 +1,167 @@
+"""Специализированные контракты макросов IFS для AD5X."""
+import math
+
+from harness import MatrixCase
+
+
+class Ad5xSpecializedTest(MatrixCase):
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}))
+
+    def runTest(self):
+        if self.profile.repo != "z_ad5x" or self.screen:
+            self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
+        m = self.macros()
+        p = m.printer
+        p["print_stats"].update(state="standby", info={"current_layer": 1})
+        p["toolhead"].update(homed_axes="xyz", extruder="extruder")
+        p["extruder"] = {"target": 205.0}
+        if self.scenario == "purge":
+            self.check_purge(m)
+        elif self.scenario == "manual":
+            self.check_manual(m)
+        else:
+            self.check_sensors(m)
+
+    def check_purge(self, m):
+        p = m.printer
+        diameter = m.config.getfloat("extruder", "filament_diameter")
+        area = math.pi * (diameter / 2) ** 2
+        p["configfile"]["settings"]["extruder"] = {"filament_diameter": diameter}
+        p["zmod_ifs"] = {"available": True, "color_limit": 4}
+        p["virtual_sdcard"]["is_active"] = False
+        p["gcode_move"].update(position={"x": 100., "y": 100., "z": 5.},
+                               gcode_position={"x": 100., "y": 100., "z": 5.})
+        p["fan_generic fanM106"] = {"speed": 0.35}
+
+        for mode in (0, 1, 2):
+            m.variables["use_trash_on_print"] = mode
+            for step, count, source, target in ((1, 1, 1, 4), (10, 12, 4, 1), (30, 12, 2, 3)):
+                with self.subTest(mode=mode, step=step, count=count):
+                    commands = m.render("IFS_PURGE_TEST", FROM=source, TO=target,
+                                        STEP=step, COUNT=count)
+                    self.assertEqual(commands[:7], [
+                        "SAVE_GCODE_STATE NAME=ifs_purge_test", "_SAVE_MOTION_LIMITS",
+                        "G90", "M83", "M220 S100", "M221 S100", "G1 Z5 F600"])
+                    self.assertEqual([c for c in commands if c.startswith("INSERT_PRUTOK_IFS ")], [
+                        f"INSERT_PRUTOK_IFS PRUTOK={source} NEED_STOP=0",
+                        f"INSERT_PRUTOK_IFS PRUTOK={target} NEED_STOP=0 TRASH=2"])
+                    start = commands.index(f"INSERT_PRUTOK_IFS PRUTOK={target} NEED_STOP=0 TRASH=2") + 1
+                    self.assertEqual(commands[start:start + 4], [
+                        "G90", "M83", "G1 Z5 F600",
+                        f'G1 Y{p["gcode_macro _CLIENT_VARIABLE"]["max_y"]} F3000'])
+                    end = commands.index("M400", start)
+                    dots = commands[start + 4:end]
+                    self.assertEqual(len(dots), count * 4)
+                    for i in range(count):
+                        xy, lower, extrude, lift = dots[4*i:4*i + 4]
+                        self.assertEqual(xy, f"G1 X{20 + 16*i} Y20 F6000")
+                        self.assertEqual(lower, "G1 Z0.6 F600")
+                        move, z, e, f = extrude.split()
+                        self.assertEqual((move, z), ("G1", "Z4"))
+                        self.assertTrue(e.startswith("E") and f.startswith("F"))
+                        self.assertAlmostEqual(float(e[1:]) * area, step, places=4)
+                        self.assertAlmostEqual(float(f[1:]), 204 * area / step, delta=0.051)
+                        self.assertEqual(lift, "G1 Z5 F600")
+                    self.assertEqual(commands[end:end + 5], [
+                        "M400", "M104 S205.0", "SET_FAN_SPEED FAN=fanM106 SPEED=0.35",
+                        "_RESTORE_MOTION_LIMITS", "RESTORE_GCODE_STATE NAME=ifs_purge_test MOVE=0"])
+                    self.assertFalse(any("use_trash_on_print" in c for c in commands))
+                    self.assertTrue(commands[-1].startswith('RESPOND PREFIX="info" MSG="IFS_PURGE_TEST:'))
+                    self.assertIn(f"{source} -> {target}", commands[-1])
+
+            # TRASH=2 в режиме калибровки: только подача, без полной продувки.
+            short = m.render("_INSERT_PRUTOK_IFS", PRUTOK=4, TRASH=2, NEED_STOP=0,
+                             FILAMENT_UNLOAD_BEFORE_CUTTING=2)
+            drops = [c for c in short if c.startswith("_SBROS_TRASH_DAVIM ")]
+            self.assertEqual(len(drops), 1)
+            args = dict(arg.split("=", 1) for arg in drops[0].split()[1:])
+            self.assertEqual(args["PRUTOK"], "4")
+            self.assertEqual(float(args["FILAMENT_DROP_LENGTH"]), 14.)
+            self.assertEqual(args["FILAMENT_DROP_LENGTH_ADD"], "0")
+            self.assertEqual(args["FILAMENT_UNLOAD_AFTER_DROP"], "0")
+            self.assertNotIn("_CLEAR_REZINA", short)
+            wait = "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=218 MAXIMUM=224"
+            self.assertLess(short.index(wait), short.index(drops[0]))
+            self.assertLess(short.index(drops[0]), short.index("IFS_F23 PRUTOK=4"))
+            self.assertNotIn("M104 S0 T0", short)
+
+    def check_manual(self, m):
+        self.assertEqual(m.render("IFS_UNLOCK"), ["IFS_F18"])
+        self.assertEqual(m.render("_IFS_REMOVE_CURRENT_PRUTOK")[1:], [
+            "_G28", "IFS_REMOVE_CURRENT_PRUTOK NEED_TRASH=1 BYPASS_TEMPERATURE_CHECK=1",
+            "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0", "IFS_F18", "COLOR"])
+
+        purge = m.render("_PURGE_PRUTOK_IFS", PRUTOK=3, FILAMENT_DROP_LENGTH=45,
+                         FILAMENT_DROP_LENGTH_ADD=12, FILAMENT_EXTRUDER_SPEED=240)
+        drop = next(c for c in purge if c.startswith("_SBROS_TRASH_DAVIM "))
+        self.assertIn("PRUTOK=0", drop)
+        self.assertIn("FILAMENT_DROP_LENGTH=45 ", drop)
+        self.assertIn("FILAMENT_DROP_LENGTH_ADD=12 ", drop)
+        self.assertIn("FILAMENT_EXTRUDER_SPEED=240 ", drop)
+        self.assertEqual(purge[1:], ["_G28", drop, "_SBROS_TRASH", "_CLEAR_REZINA"])
+
+        remove = m.render("_REMOVE_PRUTOK_IFS", PRUTOK=3, NEED_STOP=1)
+        self.assertEqual(remove[1:], [
+            "_G28", "_GOTO_TRASH", "IFS_REMOVE_CURRENT_PRUTOK TEMP=205.0",
+            "IFS_F24 PRUTOK=3", "IFS_F11 PRUTOK=3 LEN=1000 SPEED=1200",
+            "IFS_F39 PRUTOK=3", "IFS_F112", "IFS_EXTRUDER_SENSOR INFO=1",
+            "_SET_EXTRUDER_SLOT SLOT=3", "SET_CURRENT_PRUTOK", "M106 S0", "M104 S0 T0"])
+        keep_heat = m.render("_REMOVE_PRUTOK_IFS", PRUTOK=3, NEED_STOP=0)
+        self.assertEqual(keep_heat, remove[:-1])
+
+        manual = m.render("_REMOVE_PRUTOK_IFS", PRUTOK=0, TEMP=230, NEED_STOP=0)
+        self.assertLess(manual.index("TEMPERATURE_WAIT SENSOR=extruder MINIMUM=228 MAXIMUM=234"),
+                        manual.index("G1 E-60 F300"))
+        self.assertLess(manual.index("_DISABLE_SENSOR"), manual.index("G1 E-60 F300"))
+        self.assertLess(manual.index("G1 E-60 F300"), manual.index("_ENABLE_SENSOR"))
+        self.assertFalse(any(c.startswith("IFS_F") for c in manual))
+        self.assertNotIn("M104 S0 T0", manual)
+
+    def check_sensors(self, m):
+        p = m.printer
+        sensor = p["gcode_macro _CLIENT_VARIABLE"]["runout_sensor2"]
+        disable = "_SET_FILAMENT_SENSOR SENSOR=ifs_motion_sensor ENABLE=0"
+        enable = "_SET_FILAMENT_SENSOR SENSOR=ifs_motion_sensor ENABLE=1"
+        self.assertEqual(m.render("_IFS_OFF")[1:], ["SDCARD_ENABLE_FFM ENABLE=0", disable])
+        for save, enabled in ((0, 0), (1, 1), (1, 0)):
+            m.variables.update(save_filament_sensors=save, ifs_motion_sensor=enabled)
+            expected = ["SDCARD_ENABLE_FFM ENABLE=1"]
+            if not save or enabled:
+                expected.append(enable)
+            self.assertEqual(m.render("_IFS_ON")[1:], expected)
+
+        for auto, off, state, expected in (
+                (1, True, "standby", ["IFS_AUTOINSERT PRUTOK=3"]),
+                (0, True, "standby", []), (1, False, "standby", []),
+                (1, True, "printing", [])):
+            m.variables["autoinsert"] = auto
+            m.host.set_variable("_SCREEN", "off", str(off))
+            p["print_stats"]["state"] = state
+            self.assertEqual(m.render("_IFS_AUTOINSERT", PRUTOK=3), expected)
+
+        for enabled in (True, False):
+            p[sensor] = {"enabled": enabled}
+            expected = [f"SET_GCODE_VARIABLE MACRO=_ENABLE_SENSOR VARIABLE=allowed2 VALUE={enabled}"]
+            if enabled:
+                expected.append(disable)
+            expected += ["SET_GCODE_VARIABLE MACRO=_A_CHANGE_FILAMENT VARIABLE=purge VALUE=1", "M400"]
+            self.assertEqual(m.render("_RESUME_MOTION_SENSOR"), expected)
+
+        jam = m.render("_PRINT_IFS_MOTION", PAUSE=1)
+        self.assertTrue(jam[0].startswith("RESPOND TYPE=error "))
+        self.assertTrue(any(c.startswith("_NOTIFY ") and "TYPE=filament" in c for c in jam))
+        self.assertEqual(jam[-1], "PAUSE")
+        self.assertNotIn("_RESUME_MOTION_SENSOR", jam)
+        runout = m.render("_PRINT_IFS_MOTION", PAUSE=0)
+        self.assertEqual(runout[-1], "_RESUME_MOTION_SENSOR")
+        self.assertNotIn("PAUSE", runout)
+        self.assertTrue(any(c.startswith("_NOTIFY ") and "PHOTO=0" in c for c in runout))
+
+        head = m.render("_PRINT_HEAD", INFO=1, CHANNEL=2)
+        self.assertTrue(head[0].startswith("RESPOND PREFIX=info "))
+        self.assertTrue(all("T2" in c for c in head))
+        self.assertTrue(head[-1].startswith("_NOTIFY ") and "TYPE=filament" in head[-1])
+        empty = m.render("_PRINT_HEAD", INFO=0, CHANNEL=2)
+        self.assertTrue(empty[0].startswith("RESPOND TYPE=error "))
+        self.assertTrue(all("T2" not in c for c in empty))
+        self.assertTrue(empty[-1].startswith("_NOTIFY ") and "TYPE=filament" in empty[-1])

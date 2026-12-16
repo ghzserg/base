@@ -1,0 +1,78 @@
+"""Контракты калибровки и датчиков C5/C5 Pro."""
+from harness import MatrixCase
+
+
+class C5SpecializedTest(MatrixCase):
+    SCENARIOS = (("calibration", {}), ("sensors", {}), ("wiper", {}))
+
+    def runTest(self):
+        if self.profile.repo != "z_c5pro" or (self.screen and self.scenario != "wiper"):
+            self.skipTest("Управление головами C5 без родного экрана")
+        m = self.macros()
+        if self.scenario == "wiper":
+            self.assertEqual(m.render("_WIPER"), [
+                "G1 Y13.8 F2400", "G1 X266.5 F6000", "M400",
+                "G1 Z1.0 F600", "M400"])
+            self.assertEqual(m.render("_WIPER", X=250, Y=15, Z=2), [
+                "G1 Y15.0 F2400", "G1 X250.0 F6000", "M400",
+                "G1 Z2.0 F600", "M400"])
+            self.assertEqual(m.render("_WIPER", START=0), [])
+            self.assertEqual(m.render("T_INFO"), ["_T_INFO"])
+            return
+        if self.scenario == "calibration":
+            for t in range(4):
+                self.assertEqual(m.render("_T_USE", T=t),
+                                 [f"_T_IN_ZCOLOR SLOT={t+1} NAPR=0 NOCOLOR=1"])
+                self.assertEqual(m.render("CALIBRATE_DOCK", T=t),
+                                 [f"_T_CALIBRATE_DOCK T={t}"])
+            self.assertEqual(m.render("M141", S=45), ["_T_HEATER TEMP=45.0"])
+            self.assertEqual(m.render("M141", S=0), ["_T_HEATER TEMP=0.0"])
+            commands = m.render("CALIBRATE_EXTRUDERS", T0=1, T1=0, T2=1, T3=0)
+            self.assertIn('RESPOND TYPE=command MSG="action:prompt_text T0=1, T1=0, T2=1, T3=0"', commands)
+            self.assertIn('RESPOND TYPE=command MSG="action:prompt_footer_button OK|_T_CALIBRATE_EXTRUDERS T0=1 T1=0 T2=1 T3=0|primary"', commands)
+            self.assertEqual(commands[-1], 'RESPOND TYPE=command MSG="action:prompt_show"')
+            self.assertFalse(any(c.startswith("_T_CALIBRATE_EXTRUDERS") for c in commands))
+            return
+
+        p = m.printer
+        for t in range(4):
+            with self.subTest(tool=t):
+                p["print_stats"].update(state="printing", filament_used=123.5)
+                commands = m.render("_SENSOR_RUNOUT_HANDLER", T=t)
+                self.assertEqual(commands[:4], [
+                    f"SET_GCODE_VARIABLE MACRO=_WAIT_E_VARS VARIABLE=start_e{t} VALUE=123.5",
+                    "SET_GCODE_VARIABLE MACRO=_WAIT_E_VARS VARIABLE=not_pause VALUE=False",
+                    "UPDATE_DELAYED_GCODE ID=_WAIT_E_CHECK DURATION=2",
+                    f"_SET_FILAMENT_SENSOR SENSOR=fm_ex{t} ENABLE=0"])
+                self.assertNotIn("PAUSE", commands)
+                self.assertTrue(any("Manual|_SENSOR_NOT_PAUSE" in c for c in commands))
+                self.assertEqual(m.render("_SENSOR_NOT_PAUSE"), [
+                    "RESPOND TYPE=command MSG=action:prompt_end",
+                    "SET_GCODE_VARIABLE MACRO=_WAIT_E_VARS VARIABLE=not_pause VALUE=True"])
+                for detected in (True, False):
+                    p[f"filament_switch_sensor fd_ex{t}"] = {"filament_detected": detected}
+                    for jam in (0, 1):
+                        commands = m.render("_PRINT_PAUSE_MOTION", T=t, JAM=jam)
+                        if jam and not detected:
+                            self.assertEqual(commands, [])
+                        else:
+                            self.assertEqual(commands[:3], [
+                                "M400",
+                                f"SET_GCODE_VARIABLE MACRO=_CLIENT_VARIABLE VARIABLE=runout_sensor VALUE='\"filament_switch_sensor fd_ex{t}\"'",
+                                "PAUSE"])
+                            self.assertTrue(commands[-1].startswith("_NOTIFY "))
+                            self.assertIn(f"T{t}", commands[-1])
+                for state in ("standby", "printing"):
+                    p["print_stats"]["state"] = state
+                    for auto in (0, 1):
+                        m.variables["autoinsert"] = auto
+                        expected = [f"RUN_ZCOLOR SLOT={t+1} HIDE=1"] if auto and state != "printing" else []
+                        self.assertEqual(m.render("_SENSOR_INSERT_HANDLER", T=t), expected)
+                    if state != "printing":
+                        self.assertEqual(m.render("_SENSOR_RUNOUT_HANDLER", T=t), [])
+        commands = m.render("_SHOW_DOOR_PROMPT", MSG="Door open")
+        self.assertEqual(commands, [
+            'RESPOND TYPE=command MSG="action:prompt_begin Info"',
+            'RESPOND TYPE=command MSG="action:prompt_text Door open"',
+            'RESPOND TYPE=command MSG="action:prompt_footer_button Ok|RESPOND TYPE=command MSG=action:prompt_end|primary"',
+            'RESPOND TYPE=command MSG="action:prompt_show"'])
