@@ -216,11 +216,12 @@ class ServiceTest(MatrixCase):
             p["print_stats"]["state"] = "standby"
             p["pause_resume"]["is_paused"] = False
             p.setdefault("idle_timeout", {})["state"] = "Idle"
+            p["configfile"]["settings"].setdefault("zmod", {})["language"] = self.lang
             for params, suffix in (({}, ""), ({"EXPAND_GPT": 1}, ' PARAMS="--expand-gpt"'),
                                    ({"EXPAND_EXT4": 1}, ' PARAMS="--expand-ext4"')):
                 self.assertEqual(m.render("EXPAND_EMMC", **params),
                                  ["RUN_SHELL_COMMAND CMD=expand_emmc" + suffix])
-            ru = p["configfile"]["settings"].get("zmod", {}).get("language", "en") == "ru"
+            ru = self.lang == "ru"
             reason = ("Выполняйте этапы отдельно: EXPAND_EMMC, EXPAND_EMMC EXPAND_GPT=1, EXPAND_EMMC EXPAND_EXT4=1"
                       if ru else "Run stages separately: EXPAND_EMMC, EXPAND_EMMC EXPAND_GPT=1, EXPAND_EMMC EXPAND_EXT4=1")
             for params in ({"CONFIRM": 1}, {"EXPAND_GPT": 2}, {"EXPAND_EXT4": -1},
