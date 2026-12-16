@@ -34,6 +34,7 @@ from maintenance_test import MaintenanceTest
 from mesh_calibration_test import MeshCalibrationTest
 from md5_test import Md5Test
 from md5_file_test import Md5FileTest
+from print_file_test import PrintFileTest
 from movement_test import MovementTest
 from motion_state_test import MotionStateTest
 from toolchange_state_test import ToolchangeStateTest
@@ -74,6 +75,7 @@ GROUPS = (
     ("mesh_calibration", MeshCalibrationTest),
     ("md5", Md5Test),
     ("md5_file", Md5FileTest),
+    ("print_file", PrintFileTest),
     ("movement", MovementTest),
     ("motion_state", MotionStateTest),
     ("toolchange_state", ToolchangeStateTest),

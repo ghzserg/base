@@ -18,6 +18,7 @@ from historical_test import ContractViolation, HistoricalTest, MUTATIONS as MACR
 from module_sensors_test import ModuleSensorsTest, PYTHON_MUTATIONS
 from module_afc_test import ModuleAfcTest, AFC_MUTATIONS
 from md5_file_test import Md5FileTest, MD5_FILE_MUTATIONS
+from print_file_test import PrintFileTest, FILE_MUTATIONS
 from motion_state_test import MOTION_MUTATIONS, MotionStateTest
 from ifs_lifecycle_test import IFS_LIFECYCLE_MUTATIONS, IfsLifecycleTest
 from c5_sd_lifecycle_test import C5_SD_MUTATIONS, C5SdLifecycleTest
@@ -57,7 +58,7 @@ C5_FAN_MUTATION = Mutation("c5_fan_queue_no_coalesce", "zmod_klipper_c5 / PWM",
                            "empty_alternating", "C5-Pro", False, "fan.py",
                            "while len(queue) > 1 and queue[1][0] <= next_time:",
                            "while False:", "fans.queue")
-MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS + SD_CONTROL_MUTATIONS + C5_SD_MUTATIONS + AFC_MUTATIONS + MD5_FILE_MUTATIONS
+MUTATIONS = MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION) + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS + SD_CONTROL_MUTATIONS + C5_SD_MUTATIONS + AFC_MUTATIONS + MD5_FILE_MUTATIONS + FILE_MUTATIONS
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -114,6 +115,8 @@ def evaluate(context, spec, mutation=None):
                                 dict(C5SdLifecycleTest.SCENARIOS)[spec.check])
     elif spec in AFC_MUTATIONS:
         case = ModuleAfcTest(context, profile, "en", spec.screen, False)
+    elif spec in FILE_MUTATIONS:
+        case = PrintFileTest(context, profile, "en", spec.screen, False)
     elif spec in MD5_FILE_MUTATIONS:
         case = Md5FileTest(context, profile, "en", spec.screen, False)
     else:
