@@ -58,6 +58,11 @@ class Md5FileTest(MatrixCase):
         "malformed_md5": (7, 0, True),
         "duplicate_md5": (7, 0, True),
         "arc_indented": (4, 0, True),
+        "arc_inline_comment": (4, 0, True),
+        "arc_comment_only": (4, 0, True),
+        "arc_tab": (5, 0, True),
+        "arc_compact": (5, 0, True),
+        "arc_lowercase": (5, 0, True),
         "corrupt_start": (7, 0, True),
     }
 
@@ -94,7 +99,18 @@ class Md5FileTest(MatrixCase):
         if check == "empty":
             name.write_bytes(b"")
             return name
-        if check == "arc_indented":
+        # Фиксируем отличия старого grep от целевого парсера Klipper.
+        if check == "arc_inline_comment":
+            payload += b"G1 X0 ; G3 X10\n"
+        elif check == "arc_comment_only":
+            payload += b"; G2 X10\n"
+        elif check == "arc_tab":
+            payload += b"G2\tX10 Y10 I1 J2\n"
+        elif check == "arc_compact":
+            payload += b"G3X10Y10I1J2\n"
+        elif check == "arc_lowercase":
+            payload += b"g2 x10 y10 i1 j2\n"
+        elif check == "arc_indented":
             payload += b"  G2 X10 Y10 I1 J2\n"
         elif check.startswith("arc_"):
             payload += (b"G3 X10 Y10 I1 J2\n" if check in ("arc_g3", "arc_g3_swap_off")
