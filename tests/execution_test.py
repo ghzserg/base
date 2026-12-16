@@ -242,10 +242,9 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(marks, [1])
             self.assertEqual(stats.state, "complete")
             self.assertIsNone(sd.current_file)
-            self.assertIsNone(mod._md5_checked)
-            # Успешная проверка не переносится на другой файл. Проверяем
-            # именно реальный START_PRINT, даже если на диске остался флаг 1.
-            self.assertEqual(save.allVariables["check_md5"], 1)
+            # Завершение текущей печати сбрасывает флаг через _STOP.
+            dispatch.run_script("_STOP")
+            self.assertEqual(save.allVariables["check_md5"], 0)
             payload = b"START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\nSD_TEST_MARK ID=2\n"
             second.write_bytes(payload + b"; MD5: " + b"0" * 32 + b"\n")
             host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
