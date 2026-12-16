@@ -1,4 +1,7 @@
 """Камера, обслуживание и сетевые команды: проверка G-code без запуска shell."""
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 from harness import MatrixCase
 
 
@@ -65,3 +68,81 @@ class ServiceTest(MatrixCase):
         archive = m.render("TAR_CONFIG")
         self.assertLess(archive.index("RUN_SHELL_COMMAND CMD=screen"),
                         archive.index("RUN_SHELL_COMMAND CMD=tar_config"))
+
+        # Сервисные макросы: проверяем команды и запреты, не запускаем shell.
+        self.assertEqual(m.render("_RESET_Z_OFFSET"),
+                         ["_T_RESET_Z_OFFSET" if client["c5pro"]
+                          else "SET_GCODE_OFFSET FROM=guppy Z=0 MOVE=1"])
+        for mode, speed, angle, chamber in (
+                ("INTERNAL", 0, 105, (0.0, 0.0, 0.9, 0.3)),
+                ("EXTERNAL", 1, 165, (0.5, 0.7, 0.0, 0.0))):
+            commands = m.render("AIR_CIRCULATION_" + mode)
+            if client["ad5m"]:
+                self.assertEqual(commands, [
+                    "SET_FAN_SPEED FAN=external_fan SPEED=1",
+                    f"SET_FAN_SPEED FAN=internal_fan SPEED={speed}",
+                    f"SET_SERVO SERVO=my_servo ANGLE={angle}"])
+            elif client["c5pro"]:
+                self.assertEqual(commands, [
+                    f"SET_FAN_SPEED FAN={fan} SPEED={value}"
+                    for fan, value in zip(("chamber_fan", "chamber_cool_fan",
+                                           "chamber_heat_fan", "chamber_loop_fan"), chamber)])
+            else:
+                self.assertEqual(commands, [])
+        self.assertEqual(m.render("_GLOBAL_SAVE", PARAM="test_flag", REBOOT=1),
+                         ["SAVE_VARIABLE VARIABLE=test_flag VALUE=1", "REBOOT",
+                          "RESPOND TYPE=command MSG=action:prompt_end"])
+        self.assertEqual(m.render("_GLOBAL_SAVE"),
+                         ["RESPOND TYPE=command MSG=action:prompt_end"])
+        commands = m.render("SET_FILAMENT_SENSOR", SENSOR="test_sensor", ENABLE=0)
+        self.assertTrue(commands[0].startswith("_SET_FILAMENT_SENSOR "))
+        self.assertIn("SENSOR=test_sensor", commands[0])
+        self.assertIn("ENABLE=0", commands[0])
+        self.assertEqual(commands[1:], [] if client["c5pro"] and self.screen
+                         else ["SAVE_VARIABLE VARIABLE=test_sensor VALUE=0"])
+        commands = m.render("_GUPPY_MACRO")
+        if client["ad5x"] or client["c5pro"]:
+            self.assertEqual(commands, ["COLOR"])
+        else:
+            self.assertEqual(commands[0], "PLAY_MIDI")
+            self.assertIn('RESPOND TYPE=command MSG="action:prompt_show"', commands)
+        m.printer["print_stats"]["state"] = "standby"
+        self.assertEqual(m.render("_SPAGHETTI_RESTART"),
+                         ['RUN_SHELL_COMMAND CMD=chroot PARAMS="/usr/data/zmod/zmod/.shell/root/S99spaghetti restart"'])
+        for state in ("printing", "paused"):
+            m.printer["print_stats"]["state"] = state
+            with self.expect_command_error(m.error, "Spaghetti restart is not allowed during printing or pause",
+                                           "_SPAGHETTI_RESTART"):
+                m.render("_SPAGHETTI_RESTART")
+
+        # Публичные команды управления плагинами и глобальными параметрами.
+        for macro, operation in (("ENABLE_PLUGIN", "Enable"),
+                                 ("DISABLE_PLUGIN", "Disable")):
+            self.assertEqual(m.render(macro),
+                             [f'RUN_SHELL_COMMAND CMD=plugins PARAMS="recommend {operation}"'])
+            self.assertEqual(m.render(macro, NAME="test_plugin"),
+                             [f'RUN_SHELL_COMMAND CMD=plugins PARAMS="test_plugin {operation}"'])
+        for macro in ("ENABLE_EXTRA_PLUGINS", "DISABLE_EXTRA_PLUGINS"):
+            self.assertEqual(m.render(macro), ["PLUGINS"])
+        self.assertEqual(m.render("GLOBAL"), ["_GLOBAL"])
+        # Старый Klipper AD5M не поддерживает выбор плоскости для Spiral Z-Hop.
+        if m.config.has_section("gcode_macro _G17"):
+            for macro in ("G17", "G18", "G19"):
+                self.assertEqual(m.render(macro), ["_G17"])
+            commands = m.render("_G17")
+            self.assertEqual(len(commands), 2)
+            self.assertTrue(all(c.startswith('RESPOND PREFIX="info"') for c in commands))
+            self.assertIn("Spiral/Auto Z-Hop", commands[0])
+            self.assertIn("Normal or Sloped", commands[1])
+
+        # Moonraker — внешняя граница, проверяем точный RPC и аргументы.
+        remote = Mock()
+        m.host.objects["webhooks"] = SimpleNamespace(call_remote_method=remote)
+        self.assertEqual(m.render("SET_ACTIVE_SPOOL", ID=42), [])
+        remote.assert_called_once_with("spoolman_set_active_spool", spool_id=42)
+        remote.reset_mock()
+        self.assertEqual(m.render("CLEAR_ACTIVE_SPOOL"), [])
+        remote.assert_called_once_with("spoolman_set_active_spool", spool_id=None)
+        remote.reset_mock()
+        self.assertEqual(m.render("SET_ACTIVE_SPOOL"), [])
+        remote.assert_not_called()

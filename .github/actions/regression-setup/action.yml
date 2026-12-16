@@ -16,6 +16,7 @@ runs:
         sparse-checkout-cone-mode: false
         sparse-checkout: |
           /.shell/0.sh
+          /.shell/checkMD5.sh
           /.shell/.theme/
           /.shell/.fluidd-theme/
           /.shell/*.py
@@ -35,6 +36,7 @@ runs:
         sparse-checkout-cone-mode: false
         sparse-checkout: |
           /.shell/0.sh
+          /.shell/checkMD5.sh
           /.shell/.theme/
           /.shell/.fluidd-theme/
           /.shell/*.py
@@ -54,6 +56,7 @@ runs:
         sparse-checkout-cone-mode: false
         sparse-checkout: |
           /.shell/0.sh
+          /.shell/checkMD5.sh
           /.shell/.theme/
           /.shell/.fluidd-theme/
           /.shell/*.py

@@ -51,3 +51,26 @@ class MeshTest(MatrixCase):
         m.variables["mesh_test"] = 4
         self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0",
                       m.render("_TEST_POINT", X=20, Y=20, Z=m.probe_offset))
+
+        # Центральная точка карты выбирается по расстоянию, а не по высоте.
+        mesh = m.printer["bed_mesh"]
+        mesh.update(profile_name="auto", mesh_min=(20., 30.), mesh_max=(60., 70.),
+                    probed_matrix=[[0.0, 0.1, 0.2], [0.3, 0.4, 0.5], [0.6, 0.7, 0.8]])
+        commands = m.render("_FIND_POINT")
+        self.assertIn("SET_GCODE_VARIABLE MACRO=_TEST_POINT VARIABLE=temp_z_offset VALUE=0.0", commands)
+        self.assertIn("_ORIG_CLEAR_NOZZLE EXTRUDER_TEMP=210.0 BED_TEMP=60.0", commands)
+        self.assertEqual([c for c in commands if c.startswith("_PROBE_POINT ")],
+                         ["_PROBE_POINT X=40.0 Y=50.0 Z=0.4"])
+        self.assertEqual(commands[-1], "_STOP_FAN")
+        mesh["profile_name"] = ""
+        self.assertEqual(m.render("_FIND_POINT"),
+                         ["SET_GCODE_VARIABLE MACRO=_TEST_POINT VARIABLE=temp_z_offset VALUE=0.0"])
+        commands = m.render("_PROBE_POINT", X=40, Y=50, Z=0.4)
+        self.assertEqual(commands[:3], ["_G28", "M400", "_TEST_MIN_MAX PROBE=1"])
+        self.assertLess(commands.index("SAVE_GCODE_STATE NAME=_probe_point"),
+                        commands.index("G1 X40.0 F6000"))
+        self.assertLess(commands.index("G1 Y50.0 F6000"), commands.index("LOAD_CELL_TARE"))
+        self.assertLess(commands.index("LOAD_CELL_TARE"), commands.index("PROBE"))
+        self.assertLess(commands.index("PROBE"), commands.index("G1 Z5 F300"))
+        self.assertEqual(commands[-2], "RESTORE_GCODE_STATE MOVE=0 NAME=_probe_point")
+        self.assertEqual(commands[-1], f"_TEST_POINT X=40.0 Y=50.0 Z={0.4 + m.probe_offset}")

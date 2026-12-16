@@ -59,3 +59,14 @@ class ResonanceTest(MatrixCase):
         for weight in (1500, 1000):
             self.assertEqual(m.render("NOZZLE_CONTROL", WEIGHT=weight),
                              [f'RUN_SHELL_COMMAND CMD=znozzle PARAMS="{weight}"'])
+
+        self.assertEqual(m.render("_GOTO_MESH"), ["_GOTO_MID"])
+        # Обёртка SET_PIN на новом Klipper AD5M сохраняет специальную команду H1.
+        if client["ad5m"] and self.new and m.config.has_section("gcode_macro SET_PIN"):
+            self.assertEqual(m.render("SET_PIN", PIN="level_h1", VALUE=1), ["H1"])
+            for pin, value in (("level_h1", 0), ("test_pin", 1)):
+                commands = m.render("SET_PIN", PIN=pin, VALUE=value)
+                self.assertEqual(len(commands), 1)
+                self.assertEqual(commands[0].split()[0], "_SET_PIN")
+                self.assertEqual(set(commands[0].split()[1:]),
+                                 {f"PIN={pin}", f"VALUE={value}"})

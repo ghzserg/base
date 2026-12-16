@@ -31,6 +31,7 @@ class Md5Test(MatrixCase):
             with self.expect_command_error(m.error, reason, "_FINAL_STOP_MD5"):
                 m.host.execute('_FINAL_CHECK_MD5 FILENAME=test.gcode\n_CHECK_MD5',
                                external={"RESPOND", "G4"}, boundaries={"CANCEL_PRINT"})
+            self.assertIn("_FINAL_STOP_MD5", self.rendered)
             self.assertEqual(m.host.trace[-1][1], "_FINAL_STOP_MD5")
             self.assertEqual(sum(name == "CANCEL_PRINT" for _, name, _ in m.host.trace), 1)
             self.assertNotIn("_CHECK_MD5", [name for _, name, _ in m.host.trace])
