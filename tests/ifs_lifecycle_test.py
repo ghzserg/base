@@ -32,6 +32,9 @@ IFS_LIFECYCLE_MUTATIONS = (
     Mutation("ifs_same_no_position_restore", "искусственная / возврат после T",
              "same", "AD5X", False, "gcode_macro END_CHANGE_FILAMENT",
              "_RESTORE_POSITION_AFTER_FILAMENT_CHANGE", "", "ifs.position"),
+    Mutation("ifs_afc_cancel_no_base", "искусственная / отмена печати AFC",
+             "sd_full_print_afc_cancel_reset", "AD5X", False, "gcode_macro CANCEL_PRINT",
+             "CANCEL_PRINT_BASE", "", "ifs.afc_cancel"),
 )
 
 
@@ -58,6 +61,14 @@ class IfsLifecycleTest(MatrixCase):
                                      "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
                                      "load_zoffset": 0, "remove_filament": 0,
                                      "afc": 1, "afc_reset": 1}),
+        ("sd_full_print_afc_cancel_keep", {"use_trash_on_print": 1, "disable_priming": 1,
+                                           "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
+                                           "load_zoffset": 0, "remove_filament": 0,
+                                           "afc": 1, "afc_reset": 0}),
+        ("sd_full_print_afc_cancel_reset", {"use_trash_on_print": 1, "disable_priming": 1,
+                                            "clear": "_CLEAR1", "mesh_test": 0, "force_md5": 0,
+                                            "load_zoffset": 0, "remove_filament": 0,
+                                            "afc": 1, "afc_reset": 1}),
     )
 
     def runTest(self, mutation=None):
@@ -402,6 +413,26 @@ class IfsLifecycleTest(MatrixCase):
             self.assertEqual(sum(name == "TEST_AFTER_START" for name, _ in calls), 1)
             loads = sum(cmd.startswith("F10 ") for cmd in uart)
             self.assertGreater(loads, 0)
+            if self.scenario.startswith("sd_full_print_afc_cancel_"):
+                host.execute("CANCEL_PRINT")
+                if stats.state != "cancelled":
+                    raise ContractViolation("ifs.afc_cancel", f"После отмены: {stats.state}")
+                self.assertIsNone(sd.current_file)
+                self.assertFalse(sd.is_active())
+                self.assertFalse(pause.is_paused)
+                self.assertFalse(sd.change_filament)
+                self.assertFalse(sd.enable_ffm)
+                self.assertEqual((sd.file_position, sd.file_size), (0, 0))
+                self.assertEqual(p["extruder"]["target"], 0.)
+                self.assertEqual(p["heater_bed"]["target"], 0.)
+                self.assertEqual(tenz.driver.zcontrol, 0)
+                expected = [1, 2, 3, 4] if self.save_variables["afc_reset"] else assigned
+                check_afc(expected)
+                clock.advance(clock.now)
+                self.assertEqual([mark[0] for mark in marks], [1, 2])
+                self.assertEqual(counts.count("_A_CHANGE_FILAMENT"), 1)
+                self.assertEqual(sum(cmd.startswith("F10 ") for cmd in uart), loads)
+                return
             host.execute("RESUME")
             pos = model.gcode_move.get_status()["gcode_position"]
             for actual, expected in zip(pos, (100., 110., 12., 1.)):
