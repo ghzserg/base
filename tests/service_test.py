@@ -108,5 +108,6 @@ class ServiceTest(MatrixCase):
                          ['RUN_SHELL_COMMAND CMD=chroot PARAMS="/usr/data/zmod/zmod/.shell/root/S99spaghetti restart"'])
         for state in ("printing", "paused"):
             m.printer["print_stats"]["state"] = state
-            with self.assertRaisesRegex(m.error, "Spaghetti restart is not allowed"):
+            with self.expect_command_error(m.error, "Spaghetti restart is not allowed during printing or pause",
+                                           "_SPAGHETTI_RESTART"):
                 m.render("_SPAGHETTI_RESTART")
