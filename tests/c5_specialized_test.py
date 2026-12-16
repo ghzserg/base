@@ -3,12 +3,24 @@ from harness import MatrixCase
 
 
 class C5SpecializedTest(MatrixCase):
-    SCENARIOS = (("calibration", {}), ("sensors", {}), ("wiper", {}))
+    SCENARIOS = (("calibration", {}), ("sensors", {}), ("wiper", {}), ("colors", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_c5pro" or (self.screen and self.scenario != "wiper"):
+        if self.profile.repo != "z_c5pro" or (self.screen and self.scenario not in ("wiper", "colors")):
             self.skipTest("Управление головами C5 без родного экрана")
         m = self.macros()
+        if self.scenario == "colors":
+            self.assertEqual(m.render("COLOR"), ["GET_ZCOLOR"])
+            self.assertEqual(m.render("RESET_ZCOLOR"), [
+                "RESPOND TYPE=command MSG=action:prompt_end",
+                "CHANGE_ZCOLOR SLOT=1 HEX=FEF043 TYPE=PLA",
+                "CHANGE_ZCOLOR SLOT=2 HEX=FFFFFF TYPE=PLA",
+                "CHANGE_ZCOLOR SLOT=3 HEX=161616 TYPE=PLA",
+                "CHANGE_ZCOLOR SLOT=4 HEX=F72224 TYPE=PLA"])
+            self.assertEqual(m.render("_T_OUT_ZCOLOR"), [
+                "RESPOND TYPE=command MSG=action:prompt_end",
+                "_G28", "_T_OUT HEATER_OFF=1 NO_Z=0", "COLOR"])
+            return
         if self.scenario == "wiper":
             self.assertEqual(m.render("_WIPER"), [
                 "G1 Y13.8 F2400", "G1 X266.5 F6000", "M400",
