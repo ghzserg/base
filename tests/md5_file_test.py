@@ -1,6 +1,5 @@
-"""Проверка настоящего checkMD5.sh и обработки его результата в Klipper."""
+"""Проверка настоящего Python CHECK_MD5 и обработки его результата в Klipper."""
 import hashlib
-import unittest
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,38 +34,38 @@ MD5_FILE_MUTATIONS = (
 
 
 class Md5FileTest(MatrixCase):
-    # Код результата, код выхода, наличие файла после проверки.
+    # Отказ, наличие файла, отсутствие контрольной суммы.
     CASES = {
-        "valid": (5, 0, True),
-        "valid_crlf": (5, 0, True),
-        "missing_name": (1, 1, False),
-        "missing_file": (2, 2, False),
-        "missing_md5": (3, 3, True),
-        "corrupt_keep": (7, 0, True),
-        "corrupt_default": (7, 0, True),
-        "corrupt_delete": (6, 0, False),
-        "corrupt_delete_lower": (6, 0, False),
-        "3mf": (5, 0, True),
-        "arc_g2": (4, 0, True),
-        "arc_g3": (4, 0, True),
-        "arc_swap_off": (5, 0, True),
-        "arc_g3_swap_off": (5, 0, True),
-        "linear_and_other_gcodes": (5, 0, True),
-        "plane_commands": (5, 0, True),
-        "corrupt_end": (7, 0, True),
-        "valid_large": (5, 0, True),
-        "valid_nested": (5, 0, True),
-        "valid_no_final_newline": (5, 0, True),
-        "empty": (3, 3, True),
-        "malformed_md5": (7, 0, True),
-        "duplicate_md5": (7, 0, True),
-        "arc_indented": (4, 0, True),
-        "arc_inline_comment": (4, 0, True),
-        "arc_comment_only": (4, 0, True),
-        "arc_tab": (5, 0, True),
-        "arc_compact": (5, 0, True),
-        "arc_lowercase": (5, 0, True),
-        "corrupt_start": (7, 0, True),
+        "valid": (False, True, False),
+        "valid_crlf": (False, True, False),
+        "missing_name": (True, False, False),
+        "missing_file": (True, False, False),
+        "missing_md5": (False, True, True),
+        "corrupt_keep": (True, True, False),
+        "corrupt_default": (True, True, False),
+        "corrupt_delete": (True, False, False),
+        "corrupt_delete_lower": (True, False, False),
+        "3mf": (False, True, False),
+        "arc_g2": (False, True, False),
+        "arc_g3": (False, True, False),
+        "arc_swap_off": (False, True, False),
+        "arc_g3_swap_off": (False, True, False),
+        "linear_and_other_gcodes": (False, True, False),
+        "plane_commands": (False, True, False),
+        "corrupt_end": (True, True, False),
+        "valid_large": (False, True, False),
+        "valid_nested": (False, True, False),
+        "valid_no_final_newline": (False, True, False),
+        "empty": (False, True, True),
+        "malformed_md5": (True, True, False),
+        "duplicate_md5": (True, True, False),
+        "arc_indented": (False, True, False),
+        "arc_inline_comment": (False, True, False),
+        "arc_comment_only": (False, True, False),
+        "arc_tab": (False, True, False),
+        "arc_compact": (False, True, False),
+        "arc_lowercase": (False, True, False),
+        "corrupt_start": (True, True, False),
     }
 
     def runTest(self):
@@ -159,15 +158,23 @@ class Md5FileTest(MatrixCase):
                                    respond_info=messages.append, error=CommandError)
             rejected = False
             try:
-                module.cmd_CHECK_MD5(gcmd)
+                if check in ("missing_name", "missing_file"):
+                    with self.assertLogs(level="ERROR") as log:
+                        module.cmd_CHECK_MD5(gcmd)
+                else:
+                    module.cmd_CHECK_MD5(gcmd)
             except CommandError:
                 rejected = True
-            reject = expected[0] in (1, 2, 6, 7)
+            if check in ("missing_name", "missing_file"):
+                self.assertEqual(len(log.records), 1)
+                self.assertTrue(log.records[0].getMessage().startswith("zmod MD5:"))
+                self.assertIsInstance(log.records[0].exc_info[1], OSError)
+            reject = expected[0]
             warning = check in ("arc_g2", "arc_g3", "arc_indented", "arc_tab",
                                 "arc_compact", "arc_lowercase", "plane_commands")
-            wanted = (reject, expected[2], int(reject),
+            wanted = (reject, expected[1], int(reject),
                       int(not reject and check != "3mf"), warning,
-                      expected[0] == 3)
+                      expected[2])
             actual = (rejected, name.exists(), calls.count("CANCEL_PRINT"),
                       calls.count("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"),
                       any("Unsupported commands:" in msg for msg in messages),
@@ -199,7 +206,7 @@ class Md5FileTest(MatrixCase):
             exec(compile(source, "zmod.py", "exec"), namespace)
             module = namespace["zmod"].__new__(namespace["zmod"])
             module.gcode = host.dispatch
-            module.lang = "en"
+            module.lang = self.lang
             module.sdcard_dirname = str(work)
             module.reactor = SimpleNamespace(monotonic=lambda: 0.0, NOW=0,
                                              pause=lambda _: None)
@@ -211,7 +218,9 @@ class Md5FileTest(MatrixCase):
                 command = f'CHECK_MD5 FILENAME="{name}" DELETE=True\nTEST_MD_MARK'
                 boundaries = {"TEST_MD_MARK", "CANCEL_PRINT"}
                 if reject:
-                    with self.assertRaisesRegex(m.error, r"^File .* MD5 mismatch[.] File deleted[.]$"):
+                    reason = (f"MD5 файла {name} не совпадает. Файл удалён." if self.lang == "ru"
+                              else f"File {name} MD5 mismatch. File deleted.")
+                    with self.expect_command_error(m.error, reason):
                         host.execute(command, boundaries=boundaries)
                 else:
                     host.execute(command, boundaries=boundaries)
