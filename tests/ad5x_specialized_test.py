@@ -5,10 +5,10 @@ from harness import MatrixCase
 
 
 class Ad5xSpecializedTest(MatrixCase):
-    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}))
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}), ("cutting", {}), ("preclear", {}), ("purge_lines", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board")):
+        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning", "cutting", "preclear", "purge_lines")):
             self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
         m = self.macros()
         p = m.printer
@@ -28,6 +28,14 @@ class Ad5xSpecializedTest(MatrixCase):
                              [["G1", axis] for axis in
                               ("X90", "X130", "Y-5", "X90", "Y-3",
                                "X130", "Y-5", "X90", "Y-3", "X110")])
+        elif self.scenario == "purge_lines":
+            self.check_purge_lines(m)
+        elif self.scenario == "preclear":
+            self.check_preclear(m)
+        elif self.scenario == "cutting":
+            self.check_cutting(m)
+        elif self.scenario == "cleaning":
+            self.check_cleaning(m)
         elif self.scenario == "slots":
             for slot in range(1, 5):
                 self.assertEqual(m.render("SET_EXTRUDER_SLOT", SLOT=slot),
@@ -36,6 +44,9 @@ class Ad5xSpecializedTest(MatrixCase):
             for channel in range(4):
                 self.assertEqual(m.render("CHANGE_FILAMENT", CHANNEL=channel),
                                  [f'RESPOND PREFIX="info" MSG="T{channel}"'])
+                if self.screen:
+                    self.assertEqual(m.render("_A_CHANGE_FILAMENT", CHANNEL=channel),
+                                     [f'RESPOND PREFIX="info" MSG="T{channel}"'])
         elif self.scenario == "purge":
             self.check_purge(m)
         elif self.scenario == "manual":
@@ -186,3 +197,119 @@ class Ad5xSpecializedTest(MatrixCase):
         self.assertTrue(empty[0].startswith("RESPOND TYPE=error "))
         self.assertTrue(all("T2" not in c for c in empty))
         self.assertTrue(empty[-1].startswith("_NOTIFY ") and "TYPE=filament" in empty[-1])
+
+    def check_cleaning(self, m):
+        self.assertEqual(m.render("_GOTO_TRASH", SPEED=12000),
+                         ["_PREPARE_GOTO_TRASH_OR_WIPE SPEED=12000",
+                          "_GOTO_TRASH_STANDARD SPEED=12000"])
+        self.assertEqual(m.render("_PRINT_CLEAR_NOZZLE")[1:], [
+            "G1 Z20 F600", "_GOTO_TRASH", "M106 S255",
+            "G92 E0", "G1 E20 F400", "G92 E0", "G1 E-3 F1000", "M400",
+            "G92 E0", "_CLEAR_REZINA CLEAR_NOZ=1", "_GOTO_TRASH",
+            "_CLEAR_REZINA", "M106 S0", "M400"])
+        client = m.printer["gcode_macro _CLIENT_VARIABLE"]
+        normal = m.render("_CLEAR_REZINA")
+        extra = m.render("_CLEAR_REZINA", CLEAR_NOZ=1)
+        self.assertEqual(normal[0], "SET_VELOCITY_LIMIT VELOCITY=600 ACCEL=20000")
+        self.assertIn("_PREPARE_GOTO_TRASH_OR_WIPE", normal)
+        self.assertIn("G1 E-2 F350", normal)
+        self.assertEqual(normal[-1], "M400")
+        self.assertEqual(extra[:4], normal[:4])
+        self.assertEqual(extra[10:], normal[4:])
+        self.assertEqual([c.split(";")[0].strip() for c in extra[4:10]],
+                         [f"G1 Y{client['custom_park_y']-20} F5000",
+                          f"G1 Y{client['custom_park_y']} F5000"] * 3)
+        self.assertEqual(m.render("_MOVE_TO_CUT_PREPARE_POSITION", MOVE_SPEED=12000),
+                         ["G90", f"G1 Y{client['min_y']} F12000", "G1 X20 F12000"])
+
+    def check_cutting(self, m):
+        p = m.printer
+        client = p["gcode_macro _CLIENT_VARIABLE"]
+        pos = {"x": client["min_x"] + 1, "y": client["max_y"] / 2, "z": 5.}
+        p["gcode_move"]["gcode_position"] = pos
+        self.assertEqual(m.render("_MOVE_TO_NEAREST_EDGE", MOVE_SPEED=12000),
+                         ["G90", f"G1 X{client['min_x']} F12000"])
+        self.assertEqual(m.render("_PREPARE_GOTO_TRASH_OR_WIPE"), [])
+        p["print_stats"]["state"] = "printing"
+        self.assertEqual(m.render("_PREPARE_GOTO_TRASH_OR_WIPE", SPEED=12000)[1:],
+                         ["_MOVE_TO_NEAREST_EDGE MOVE_SPEED=12000",
+                          f"G1 Y{client['max_y']} F12000"])
+        self.assertEqual(m.render("_GOTO_TRASH_STANDARD", SPEED=12000)[2:],
+                         ["G90", "M400", f"G1 X{client['custom_park_x']} F12000",
+                          "M400", f"G1 Y{client['max_y']} F12000",
+                          f"G1 Y{client['custom_park_y']} F3000", "M400"])
+        pos.update(x=client["custom_park_x"], y=client["custom_park_y"])
+        self.assertEqual(m.render("_GOTO_TRASH_STANDARD")[2:], ["M400"])
+        self.assertEqual(m.render("_PREPARE_GOTO_TRASH_OR_WIPE"), [])
+
+        m.variables["use_trash_on_print"] = 1
+        p["extruder"]["temperature"] = 205.
+        commands = m.render("_CUT_PRUTOK", FILAMENT_UNLOAD_BEFORE_CUTTING=2,
+                            FILAMENT_UNLOAD_AFTER_CUTTING=7, FILAMENT_EXTRUDER_SPEED=240)
+        self.assertEqual(commands[1:7], ["G92 E0", "_DISABLE_SENSOR",
+                         "G1 E-2.0 F480.0", "M400", "_ENABLE_SENSOR",
+                         "_MOVE_TO_CUT_PREPARE_POSITION"])
+        self.assertEqual(commands[-9:], ["G1 Y-7.5 F1800", "G1 X-2.5 F600",
+                         "M400", "G92 E0", "_DISABLE_SENSOR", "G1 E-7.0 F480.0",
+                         "G1 X20 F1800", "M400", "_ENABLE_SENSOR"])
+        p["extruder"]["temperature"] = 190.
+        cold = m.render("_CUT_PRUTOK", FILAMENT_UNLOAD_BEFORE_CUTTING=2)
+        self.assertNotIn("G1 E-2.0 F600.0", cold)
+
+    def check_preclear(self, m):
+        ignore = int(self.screen)
+        self.assertEqual(m.render("_START_PRECLEAR"),
+                         [f"CLEAR_NOZZLE PRECLEAR=1 IGNORE_TEMP={ignore}"])
+        commands = m.render("_START_PRECLEAR", BED=60, EXTRUDER=220)
+        self.assertEqual([c.split(";")[0].strip() for c in commands[1:]], [
+            "M140 S60.0", "M104 S220.0 T0",
+            "TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=57.0 MAXIMUM=64.0",
+            "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=218.0 MAXIMUM=224.0",
+            f"CLEAR_NOZZLE PRECLEAR=1 IGNORE_TEMP={ignore}"])
+        for temp, low in ((220, 121), (240, 151)):
+            m.variables.update(temp_test_min=121, temp_test_max=151)
+            commands = m.render("_ORIG_CLEAR_NOZZLE", EXTRUDER_TEMP=temp,
+                                PRECLEAR=1, IGNORE_TEMP=1)
+            self.assertEqual(commands[1:4], ["_G28", "_GOTO_TRASH", "G1 Z20 F600"])
+            self.assertEqual(commands.count("_CLEAR_REZINA CLEAR_NOZ=1"), 2)
+            self.assertNotIn("PROBE", commands)
+            self.assertIn(f"M104 S{low} T0", [c.split(";")[0].strip() for c in commands])
+            self.assertIn(f"TEMPERATURE_WAIT SENSOR=extruder MINIMUM={low-3} MAXIMUM={low+3}", commands)
+            self.assertEqual(commands[-3:], ["M106 S0", "G1 Z5 F6000", "M400"])
+        self.assertEqual(m.render("_CLEAR_TRAP")[1:], ["CLEAR_NOZZLE"])
+        m.printer["gcode_move"]["homing_origin"] = {"z": 0.35}
+        for mesh in ("", "test_mesh"):
+            m.printer["bed_mesh"] = {"profile_name": mesh}
+            commands = [c.split(";")[0].strip() for c in
+                        m.render("_ORIG_CLEAR_NOZZLE", EXTRUDER_TEMP=240, BED_TEMP=60)]
+            self.assertIn("M140 S60.0", commands)
+            self.assertIn("M104 S240.0 T0", commands)
+            self.assertEqual(commands.count("PROBE"), 2)
+            self.assertEqual(commands.count("_CLEAR_BOARD"), 2)
+            self.assertIn("_SET_GCODE_OFFSET_FAST Z=0 FROM=_ORIG_CLEAR_NOZZLE", commands)
+            self.assertEqual(commands[-1], "_SET_GCODE_OFFSET_FAST Z=0.35 FROM=_ORIG_CLEAR_NOZZLE")
+            self.assertEqual("BED_MESH_CLEAR FROM=_ORIG_CLEAR_NOZZLE" in commands, bool(mesh))
+            if mesh:
+                self.assertEqual(commands[-2], f"BED_MESH_PROFILE LOAD={mesh} FROM=_ORIG_CLEAR_NOZZLE")
+
+    def check_purge_lines(self, m):
+        expected = {
+            "_CLEAR1": ["G90", "M83", "G1 E-0.2 F800", "G1 Z3 F6000",
+                        "G1 X50 Y220 Z0.25 F4800", "M400", "G1 X70 E3 F900",
+                        "G1 X200 E10 F1800", "G0 Y219.6", "G1 X130 E5 F1800", "G92 E0"],
+            "_CLEAR2": ["G90", "M83", "G1 E-0.2 F800", "G1 Z3 F6000",
+                        "G1 X220 Y0 Z0.2 F6000", "M400", "G1 Z0.2 F1200",
+                        "G1 E2 F800", "G1 X130 E9 F1000", "G1 X50 E12.5 F1000",
+                        "G1 E-0.2 F800", "G92 E0"],
+            "_CLEAR3": ["G90", "M83", "G1 Z3 F6000", "G1 E-0.2 F800",
+                        "G1 X190 Y0 Z0.2 F4800", "M400", "G1 X130 E9 F1000",
+                        "G1 X50 E12.5 F1000", "G92 E0"],
+            "_CLEAR4": ["G90", "M83", "G1 Z3 F6000", "G1 E-1.5 F800",
+                        "G1 X220 Y151 F6000", "M400", "G1 E2 F800",
+                        "G1 Y151 Z0.2 F4800", "G1 Y71 E9 F1000",
+                        "G1 Y11 E12.5 F1000", "G92 E0"],
+        }
+        for name, commands in expected.items():
+            with self.subTest(macro=name):
+                self.assertEqual([c.split(";")[0].strip() for c in m.render(name)[1:]],
+                                 commands)
