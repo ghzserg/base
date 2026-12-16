@@ -51,8 +51,8 @@ MD5_FILE_MUTATIONS = (
              "if False:", "md5.file.plane_fallback"),
     Mutation("md5_no_started_message", "консоль / начало проверки",
              "valid", "AD5M-switch", False, "zmod.py",
-             'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n                for line',
-             "pass\n                for line", "md5.file.valid"),
+             'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n                # Обрабатываем',
+             "pass\n                # Обрабатываем", "md5.file.valid"),
     Mutation("md5_verified_hidden", "консоль / префикс успешной проверки",
              "valid", "AD5X", False, "zmod.py",
              'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n            if unsupported:',
@@ -61,6 +61,20 @@ MD5_FILE_MUTATIONS = (
              "cached_same_file", "C5-Pro", False, "zmod.py",
              'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n                    return',
              "pass\n                    return", "md5.file.cached_same_file"),
+    Mutation("md5_per_line_hash", "производительность / хеширование по строкам",
+             "valid_large", "AD5M-switch", False, "zmod.py",
+             "digest.update(block[hashed:])",
+             "for line in block[hashed:].splitlines(keepends=True): digest.update(line)",
+             "md5.file.valid_large"),
+    Mutation("md5_per_line_throttle", "производительность / реактор на каждой строке",
+             "valid_large", "AD5X", False, "zmod.py",
+             "self._throttle()\n                    # Длинная строка",
+             "for line in block.splitlines(): self._throttle()\n                    # Длинная строка",
+             "md5.file.valid_large"),
+    Mutation("md5_split_command", "граница блока / команда G-code",
+             "block_boundary_arc", "C5-Pro", False, "zmod.py",
+             "block += source.readline(UNPACK_CHUNK - (len(block) - start))",
+             "pass", "md5.file.block_boundary_arc"),
     Mutation("md5_fd_leak", "ошибочный путь / утечка дескриптора",
              "directory", "AD5M-switch", False, "zmod.py",
              "with open(filename, 'rb', opener=lambda path, flags:\n                      os.open(path, flags | os.O_NONBLOCK)) as source:",
@@ -104,6 +118,11 @@ class Md5FileTest(MatrixCase):
         "corrupt_start": (True, True, False),
         "unzip": (False, True, False),
         "valid_long_line": (False, True, False),
+        "block_boundary_md5": (False, True, False),
+        "block_boundary_arc": (False, True, False),
+        "long_line_continuation": (False, True, False),
+        "long_line_split_md5": (True, True, False),
+        "numbered_arcs": (False, True, False),
         "relative_path": (False, True, False),
         "cached_other_file": (True, True, False),
         "cached_changed_file": (True, True, False),
@@ -165,6 +184,18 @@ class Md5FileTest(MatrixCase):
             payload += b"G1 X12 Y34\n" * 100000
         if check == "valid_long_line":
             payload += b";" + b"x" * (2 * 1024 * 1024) + b"\n"
+        # UNPACK_CHUNK = 16 КБ: разделенная команда или MD5 после
+        # короткого конца блока, и длинная строка с ложной командой.
+        if check == "block_boundary_md5":
+            payload = b";" + b"x" * (16382 - 2) + b"\n"
+        elif check == "block_boundary_arc":
+            payload = b";" + b"x" * (16383 - 2) + b"\nG2X10Y10I1J2\n"
+        elif check == "long_line_continuation":
+            payload = b";" + b"x" * 16383 + b"G2 X10\nG1 X12\n"
+        elif check == "long_line_split_md5":
+            payload = b";" + b"x" * (16382 - 1) + b"; MD5: invalid\n"
+        elif check == "numbered_arcs":
+            payload += b"N42 g2X10Y10I1J2\n  N 43 G18\nN44 G20\n"
         if check == "valid_crlf":
             payload = payload.replace(b"\n", b"\r\n")
         if check not in ("missing_name", "missing_file"):
@@ -205,6 +236,19 @@ class Md5FileTest(MatrixCase):
                 source = mutate_source(source, mutation)
             namespace = {}
             exec(compile(source, "zmod.py", "exec"), namespace)
+            updates = []
+            class CountingDigest:
+                def __init__(self):
+                    self.digest = hashlib.md5()
+
+                def update(self, data):
+                    updates.append(len(data))
+                    self.digest.update(data)
+
+                def hexdigest(self):
+                    return self.digest.hexdigest()
+
+            namespace["hashlib"] = SimpleNamespace(md5=CountingDigest)
             module = namespace["zmod"].__new__(namespace["zmod"])
             calls, messages = [], []
             class CommandError(Exception):
@@ -264,8 +308,9 @@ class Md5FileTest(MatrixCase):
                 calls.clear()
                 messages.clear()
                 pauses.clear()
+                updates.clear()
             rejected = False
-            logged = check in ("missing_name", "missing_file", "fifo", "directory", "long_md5",
+            logged = check in ("missing_name", "missing_file", "fifo", "directory", "long_md5", "long_line_split_md5",
                                "replaced_during_scan")
             descriptors = len(os.listdir("/proc/self/fd"))
             try:
@@ -280,10 +325,11 @@ class Md5FileTest(MatrixCase):
                 self.assertEqual(len(log.records), 1)
                 self.assertTrue(log.records[0].getMessage().startswith("zmod MD5:"))
                 self.assertIsInstance(log.records[0].exc_info[1],
-                                      ValueError if check == "long_md5" else OSError)
+                                      ValueError if check in ("long_md5", "long_line_split_md5") else OSError)
             reject = expected[0]
             warning = check in ("arc_g2", "arc_g3", "arc_indented", "arc_tab",
-                                "arc_compact", "arc_lowercase", "plane_commands", "plane_fallback")
+                                "arc_compact", "arc_lowercase", "plane_commands", "plane_fallback",
+                                "block_boundary_arc", "numbered_arcs")
             wanted_calls = (["SAVE_VARIABLE VARIABLE=check_md5 VALUE=0", "CANCEL_PRINT"]
                             if reject else [] if check in ("3mf", "unzip")
                             else ["SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"])
@@ -312,8 +358,19 @@ class Md5FileTest(MatrixCase):
                 self.assertEqual(name.read_bytes(), b"new upload" if check == "replaced_during_scan" else before)
             if len(os.listdir("/proc/self/fd")) != descriptors:
                 raise ContractViolation("md5.file." + check, "Утечка файлового дескриптора")
-            if check in ("valid_large", "valid_long_line") and not pauses:
-                raise ContractViolation("md5.file." + check, "Реактору не отдано управление")
+            if check in ("valid_large", "valid_long_line"):
+                if not pauses:
+                    raise ContractViolation("md5.file." + check, "Реактору не отдано управление")
+                # Не меряем нестабильное время runner: количество операций
+                # должно зависеть от блоков, а не от числа строк G-code.
+                limit = len(before) // namespace["UNPACK_CHUNK"] + 4
+                if len(updates) > limit or len(pauses) > limit:
+                    raise ContractViolation("md5.file." + check,
+                                            f"Построчная обработка: {len(updates)} hash, {len(pauses)} yields, лимит {limit}")
+            if check in ("block_boundary_arc", "numbered_arcs"):
+                names = "G2" if check == "block_boundary_arc" else "G18, G2"
+                if f"!! Unsupported commands: {names}. Check arc approximation and Z-Hop settings in Orca." not in messages:
+                    raise ContractViolation("md5.file." + check, f"Неверные команды на границе блока: {messages}")
 
     def check_macros(self, legacy=False):
         m = self.macros()
