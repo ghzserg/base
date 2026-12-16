@@ -1,33 +1,30 @@
 """Проверка настоящего checkMD5.sh и обработки его результата в Klipper."""
 import hashlib
-import shlex
+import unittest
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from harness import DEPS, MatrixCase, isolated_sh, load_module
+from harness import DEPS, MatrixCase, load_module
 from historical_test import ContractViolation, Mutation, mutate_source
 
 
 MD5_FILE_MUTATIONS = (
-    Mutation("md5_file_ignore_mismatch", "искусственная / целостность файла",
-             "corrupt_keep", "AD5M-switch", False, "checkMD5.sh",
-             'if [ "_${LOCAL_MD5}" = "_${ORIG_MD5}" ]; then',
-             'if true; then', "md5.file.corrupt_keep"),
-    Mutation("md5_file_no_delete", "искусственная / удаление повреждённого файла",
-             "corrupt_delete", "AD5X", False, "checkMD5.sh",
-             '/bin/rm -f "${FILE_NAME}"', ':', "md5.file.corrupt_delete"),
-    Mutation("md5_file_force_delete", "искусственная / DELETE по умолчанию",
-             "corrupt_default", "C5-Pro", False, "checkMD5.sh",
-             'if [ "true" = "${DELETE_FILE}" ] || [ "True" = "${DELETE_FILE}" ]; then',
-             'if true; then', "md5.file.corrupt_default"),
-    Mutation("md5_file_no_3mf_exception", "искусственная / распакованный 3MF",
-             "3mf", "C5-Pro", False, "checkMD5.sh",
-             '*"3mf_print/"*)', '*"unused_3mf_print/"*)', "md5.file.3mf"),
-    Mutation("md5_file_no_arc_warning", "искусственная / дуги",
-             "arc_g2", "AD5M-switch", False, "checkMD5.sh",
-             'if grep -q -e \'G2 \' -e \'G3 \' "${FILE_NAME}"; then',
-             'if false; then', "md5.file.arc_g2"),
+    Mutation("md5_file_ignore_mismatch", "целостность файла",
+             "corrupt_keep", "AD5M-switch", False, "zmod.py",
+             "elif digest.hexdigest().encode('ascii') != expected:", "elif False:", "md5.file.corrupt_keep"),
+    Mutation("md5_file_no_delete", "удаление повреждённого файла",
+             "corrupt_delete", "AD5X", False, "zmod.py",
+             "os.unlink(filename)", "pass", "md5.file.corrupt_delete"),
+    Mutation("md5_file_force_delete", "DELETE по умолчанию",
+             "corrupt_default", "C5-Pro", False, "zmod.py",
+             "if delete:", "if True:", "md5.file.corrupt_default"),
+    Mutation("md5_file_no_3mf_exception", "распакованный 3MF",
+             "3mf", "C5-Pro", False, "zmod.py",
+             "'3mf_print/' in filename", "'unused_3mf_print/' in filename", "md5.file.3mf"),
+    Mutation("md5_file_no_arc_warning", "дуги",
+             "arc_g2", "AD5M-switch", False, "zmod.py",
+             "if name not in commands:", "if False:", "md5.file.arc_g2"),
 )
 
 
@@ -70,22 +67,6 @@ class Md5FileTest(MatrixCase):
         for check in self.CASES:
             self.run_contract(check)
         self.check_macros()
-
-    def prepare_script(self, work, mutation=None):
-        source = (DEPS / self.profile.repo / ".shell/checkMD5.sh").read_text()
-        if mutation:
-            source = mutate_source(source, mutation)
-        # Только путь к изолированному файлу переменных; алгоритм не заменяем.
-        source = source.replace("/opt/config/mod_data/variables.cfg", str(work / "variables.cfg"))
-        script = work / "checkMD5.sh"
-        script.write_text(source)
-        return script
-
-    def execute_script(self, work, script, args):
-        # Утилиты awk, grep, md5sum, sed, rm настоящие; задержка после записи не нужна.
-        code = ("set +u\nsleep() { :; }\nset -- " + shlex.join(args)
-                + "\n( . " + shlex.quote(str(script)) + " )\nprintf '%s\\n' \"$?\"")
-        return int(isolated_sh(work, code))
 
     def make_file(self, work, check):
         name = work / "модель с пробелом.gcode"
@@ -147,76 +128,50 @@ class Md5FileTest(MatrixCase):
         expected = self.CASES[check]
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             work = Path(path)
-            script = self.prepare_script(work, mutation)
-            variables = work / "variables.cfg"
-            swap = int(check not in ("arc_swap_off", "arc_g3_swap_off"))
-            variables.write_text(f"[Variables]\ncheck_md5 = 0\nswap = {swap}\nother = 42\n")
             name = self.make_file(work, check)
             before = name.read_bytes() if name.exists() else None
-            args = ["" if check == "missing_name" else str(name)]
-            if check == "corrupt_delete":
-                args.append("True")
-            elif check == "corrupt_delete_lower":
-                args.append("true")
-            elif check != "corrupt_default":
-                args.append("False")
-            exit_code = self.execute_script(work, script, args)
-            actual = variables.read_text()
-            status = next((line for line in actual.splitlines()
-                           if line.startswith("check_md5 = ")), "")
-            result = (status, exit_code, name.exists())
-            wanted = (f"check_md5 = {expected[0]}", *expected[1:])
-            if result != wanted:
-                raise ContractViolation("md5.file." + check, f"{result} вместо {wanted}")
-            self.assertIn("other = 42\n", actual)
-            self.assertIn(f"swap = {swap}\n", actual)
+            source = (DEPS / "z_ff5m" / ".shell/zmod.py").read_text()
+            if mutation:
+                source = mutate_source(source, mutation)
+            namespace = {}
+            exec(compile(source, "zmod.py", "exec"), namespace)
+            module = namespace["zmod"].__new__(namespace["zmod"])
+            calls, messages = [], []
+            class CommandError(Exception):
+                pass
+            supported = dict.fromkeys(("G2", "G3")) if check.endswith("swap_off") else {}
+            module.gcode = SimpleNamespace(gcode_handlers=supported,
+                                           run_script_from_command=calls.append)
+            module.lang = "en"
+            module.sdcard_dirname = str(work)
+            module.reactor = SimpleNamespace(monotonic=lambda: 0.0, NOW=0,
+                                             pause=lambda _: None)
+            params = {"FILENAME": "" if check == "missing_name" else str(name)}
+            if check in ("corrupt_delete", "corrupt_delete_lower"):
+                params["DELETE"] = "True" if check == "corrupt_delete" else "true"
+            gcmd = SimpleNamespace(get=params.get, respond_raw=messages.append,
+                                   respond_info=messages.append, error=CommandError)
+            rejected = False
+            try:
+                module.cmd_CHECK_MD5(gcmd)
+            except CommandError:
+                rejected = True
+            reject = expected[0] in (1, 2, 6, 7)
+            warning = check in ("arc_g2", "arc_g3", "arc_indented", "arc_tab",
+                                "arc_compact", "arc_lowercase", "plane_commands")
+            wanted = (reject, expected[2], int(reject),
+                      int(not reject and check != "3mf"), warning,
+                      expected[0] == 3)
+            actual = (rejected, name.exists(), calls.count("CANCEL_PRINT"),
+                      calls.count("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"),
+                      any("Unsupported commands:" in msg for msg in messages),
+                      any("has no MD5 checksum" in msg for msg in messages))
+            if actual != wanted:
+                raise ContractViolation("md5.file." + check, f"{actual} вместо {wanted}")
             if name.exists():
                 self.assertEqual(name.read_bytes(), before)
 
     def check_macros(self):
-        # Настоящие CHECK_MD5, SAVE_VARIABLE и ZLOAD_VARIABLE. Внешний
-        # процесс исполняется синхронно; отмена и G4 — границы стенда.
         m = self.macros()
-        host = m.host
-        _, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
-        with tempfile.TemporaryDirectory(dir=self.context.work) as path:
-            work = Path(path)
-            script = self.prepare_script(work)
-            variables = work / "variables.cfg"
-            variables.write_text("[Variables]\ncheck_md5 = 7\nswap = 0\nother = 42\n")
-            m.config.set("save_variables", "filename", str(variables))
-            host.objects["aio_executor"] = SimpleNamespace(
-                allocate_executor=lambda _: SimpleNamespace(
-                    submit=lambda func, *args, **kwargs: func(*args, **kwargs)))
-            save = load_module(directory, "extras/save_variables.py").load_config(
-                host.section(m.config, "save_variables"))
-            host.objects["save_variables"] = save
-            calls = []
-
-            def shell(gcmd):
-                args = shlex.split(gcmd.get("PARAMS"))
-                calls.append((gcmd.get("CMD"), args, self.execute_script(work, script, args)))
-
-            host.dispatch.register_command("RUN_SHELL_COMMAND", shell)
-            reason = ("Проверка MD5 завершилась с ошибкой. Печать отменена." if self.lang == "ru"
-                      else "MD5 check failed. Print canceled.")
-            for check, expected, delete in (("valid", 5, "False"),
-                                            ("corrupt_delete", 6, "True"),
-                                            ("valid", 5, "False")):
-                name = self.make_file(work, check)
-                calls.clear()
-                command = f'CHECK_MD5 FILENAME="{name}" DELETE={delete}\nTEST_MD_MARK'
-                boundaries = {"RESPOND", "G4", "TEST_MD_MARK", "CANCEL_PRINT"}
-                if expected == 6:
-                    with self.expect_command_error(m.error, reason, "_FINAL_STOP_MD5"):
-                        host.execute(command, boundaries=boundaries)
-                else:
-                    host.execute(command, boundaries=boundaries)
-                self.assertEqual(calls, [("check_md5", [str(name), delete], 0)])
-                self.assertEqual(save.allVariables["check_md5"], expected)
-                self.assertEqual(save.allVariables["other"], 42)
-                self.assertEqual(name.exists(), expected != 6)
-                commands = [entry[1] for entry in host.trace]
-                self.assertEqual(commands.count("CANCEL_PRINT"), int(expected == 6))
-                self.assertEqual("TEST_MD_MARK" in commands, expected != 6)
-                self.assertNotIn("G4", commands)
+        self.assertEqual(m.render("_CHECK_START_PRINT", FILENAME="test.gcode"),
+                         ['RUN_SHELL_COMMAND CMD=check_start_print PARAMS="test.gcode"'])
