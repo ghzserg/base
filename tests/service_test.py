@@ -146,3 +146,10 @@ class ServiceTest(MatrixCase):
         remote.reset_mock()
         self.assertEqual(m.render("SET_ACTIVE_SPOOL"), [])
         remote.assert_not_called()
+
+        # Пустые совместимые команды не должны запускать движение или shell.
+        for macro in ("TIMELAPSE_TAKE_FRAME", "_CANCEL_PRINT"):
+            self.assertEqual(m.render(macro), [])
+        # Состояние экрана должно соответствовать выбранному режиму.
+        self.assertEqual(m.printer["gcode_macro _SCREEN"]["screen"], self.screen)
+        self.assertEqual(m.render("_SCREEN"), [])
