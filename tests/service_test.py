@@ -65,3 +65,48 @@ class ServiceTest(MatrixCase):
         archive = m.render("TAR_CONFIG")
         self.assertLess(archive.index("RUN_SHELL_COMMAND CMD=screen"),
                         archive.index("RUN_SHELL_COMMAND CMD=tar_config"))
+
+        # Сервисные макросы: проверяем команды и запреты, не запускаем shell.
+        self.assertEqual(m.render("_RESET_Z_OFFSET"),
+                         ["_T_RESET_Z_OFFSET" if client["c5pro"]
+                          else "SET_GCODE_OFFSET FROM=guppy Z=0 MOVE=1"])
+        for mode, speed, angle, chamber in (
+                ("INTERNAL", 0, 105, (0.0, 0.0, 0.9, 0.3)),
+                ("EXTERNAL", 1, 165, (0.5, 0.7, 0.0, 0.0))):
+            commands = m.render("AIR_CIRCULATION_" + mode)
+            if client["ad5m"]:
+                self.assertEqual(commands, [
+                    "SET_FAN_SPEED FAN=external_fan SPEED=1",
+                    f"SET_FAN_SPEED FAN=internal_fan SPEED={speed}",
+                    f"SET_SERVO SERVO=my_servo ANGLE={angle}"])
+            elif client["c5pro"]:
+                self.assertEqual(commands, [
+                    f"SET_FAN_SPEED FAN={fan} SPEED={value}"
+                    for fan, value in zip(("chamber_fan", "chamber_cool_fan",
+                                           "chamber_heat_fan", "chamber_loop_fan"), chamber)])
+            else:
+                self.assertEqual(commands, [])
+        self.assertEqual(m.render("_GLOBAL_SAVE", PARAM="test_flag", REBOOT=1),
+                         ["SAVE_VARIABLE VARIABLE=test_flag VALUE=1", "REBOOT",
+                          "RESPOND TYPE=command MSG=action:prompt_end"])
+        self.assertEqual(m.render("_GLOBAL_SAVE"),
+                         ["RESPOND TYPE=command MSG=action:prompt_end"])
+        commands = m.render("SET_FILAMENT_SENSOR", SENSOR="test_sensor", ENABLE=0)
+        self.assertTrue(commands[0].startswith("_SET_FILAMENT_SENSOR "))
+        self.assertIn("SENSOR=test_sensor", commands[0])
+        self.assertIn("ENABLE=0", commands[0])
+        self.assertEqual(commands[1:], [] if client["c5pro"] and self.screen
+                         else ["SAVE_VARIABLE VARIABLE=test_sensor VALUE=0"])
+        commands = m.render("_GUPPY_MACRO")
+        if client["ad5x"] or client["c5pro"]:
+            self.assertEqual(commands, ["COLOR"])
+        else:
+            self.assertEqual(commands[0], "PLAY_MIDI")
+            self.assertIn('RESPOND TYPE=command MSG="action:prompt_show"', commands)
+        m.printer["print_stats"]["state"] = "standby"
+        self.assertEqual(m.render("_SPAGHETTI_RESTART"),
+                         ['RUN_SHELL_COMMAND CMD=chroot PARAMS="/usr/data/zmod/zmod/.shell/root/S99spaghetti restart"'])
+        for state in ("printing", "paused"):
+            m.printer["print_stats"]["state"] = state
+            with self.assertRaisesRegex(m.error, "Spaghetti restart is not allowed"):
+                m.render("_SPAGHETTI_RESTART")
