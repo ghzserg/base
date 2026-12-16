@@ -5,10 +5,10 @@ from harness import MatrixCase
 
 
 class Ad5xSpecializedTest(MatrixCase):
-    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}), ("cutting", {}))
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}), ("cutting", {}), ("preclear", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning", "cutting")):
+        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning", "cutting", "preclear")):
             self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
         m = self.macros()
         p = m.printer
@@ -28,6 +28,8 @@ class Ad5xSpecializedTest(MatrixCase):
                              [["G1", axis] for axis in
                               ("X90", "X130", "Y-5", "X90", "Y-3",
                                "X130", "Y-5", "X90", "Y-3", "X110")])
+        elif self.scenario == "preclear":
+            self.check_preclear(m)
         elif self.scenario == "cutting":
             self.check_cutting(m)
         elif self.scenario == "cleaning":
@@ -248,3 +250,25 @@ class Ad5xSpecializedTest(MatrixCase):
         p["extruder"]["temperature"] = 190.
         cold = m.render("_CUT_PRUTOK", FILAMENT_UNLOAD_BEFORE_CUTTING=2)
         self.assertNotIn("G1 E-2.0 F600.0", cold)
+
+    def check_preclear(self, m):
+        ignore = int(self.screen)
+        self.assertEqual(m.render("_START_PRECLEAR"),
+                         [f"CLEAR_NOZZLE PRECLEAR=1 IGNORE_TEMP={ignore}"])
+        commands = m.render("_START_PRECLEAR", BED=60, EXTRUDER=220)
+        self.assertEqual([c.split(";")[0].strip() for c in commands[1:]], [
+            "M140 S60.0", "M104 S220.0 T0",
+            "TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=57.0 MAXIMUM=64.0",
+            "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=218.0 MAXIMUM=224.0",
+            f"CLEAR_NOZZLE PRECLEAR=1 IGNORE_TEMP={ignore}"])
+        for temp, low in ((220, 121), (240, 151)):
+            m.variables.update(temp_test_min=121, temp_test_max=151)
+            commands = m.render("_ORIG_CLEAR_NOZZLE", EXTRUDER_TEMP=temp,
+                                PRECLEAR=1, IGNORE_TEMP=1)
+            self.assertEqual(commands[1:4], ["_G28", "_GOTO_TRASH", "G1 Z20 F600"])
+            self.assertEqual(commands.count("_CLEAR_REZINA CLEAR_NOZ=1"), 2)
+            self.assertNotIn("PROBE", commands)
+            self.assertIn(f"M104 S{low} T0", [c.split(";")[0].strip() for c in commands])
+            self.assertIn(f"TEMPERATURE_WAIT SENSOR=extruder MINIMUM={low-3} MAXIMUM={low+3}", commands)
+            self.assertEqual(commands[-3:], ["M106 S0", "G1 Z5 F6000", "M400"])
+        self.assertEqual(m.render("_CLEAR_TRAP")[1:], ["CLEAR_NOZZLE"])
