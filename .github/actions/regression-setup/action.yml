@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: '338bb7fef04704b724d2133528724c628591cb0c'
+        ref: '1.7'
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -67,20 +67,6 @@ runs:
           /moonraker.conf
           /translate/en/
           /translate/ru/
-    # На время общего PR устанавливаем проверяемый общий модуль во все
-    # модельные checkout, не затирая возможные модельные изменения.
-    - name: Подготовить общий кандидат Python MD5
-      shell: bash
-      run: |
-        common=.test-deps/z_ff5m/.shell/zmod.py
-        for repo in z_ad5x z_c5pro; do
-          target=.test-deps/$repo/.shell/zmod.py
-          if ! cmp -s "$common" "$target"; then
-            test "$(git hash-object "$target")" = 9bb33d069cb765d70d64ce0ddb648a5b0db6808c
-            cp "$common" "$target"
-          fi
-          cmp "$common" "$target"
-        done
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod
