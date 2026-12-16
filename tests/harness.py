@@ -569,6 +569,9 @@ class MatrixCase(unittest.TestCase):
             except Exception as exc:
                 exc.add_note("Перехваченный лог:\n" + "\n".join(log.output))
                 raise
+        # Шаблон проверен, даже если его ожидаемый результат — отказ.
+        if macro:
+            self.rendered.add(macro.upper())
 
     def macros(self):
         # Каждый тест получает независимое состояние и копию конфига.
