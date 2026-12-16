@@ -3,12 +3,28 @@ from harness import MatrixCase
 
 
 class C5SpecializedTest(MatrixCase):
-    SCENARIOS = (("calibration", {}), ("sensors", {}), ("wiper", {}), ("colors", {}), ("purge_lines", {}))
+    SCENARIOS = (("calibration", {}), ("sensors", {}), ("wiper", {}), ("colors", {}), ("purge_lines", {}), ("heater", {}))
 
     def runTest(self):
         if self.profile.repo != "z_c5pro" or (self.screen and self.scenario not in ("wiper", "colors", "purge_lines")):
             self.skipTest("Управление головами C5 без родного экрана")
         m = self.macros()
+        if self.scenario == "heater":
+            # Проверяем только конфигурации с физическим нагревателем камеры.
+            if not m.config.has_section("heater_generic chamber_heater"):
+                self.skipTest("Нет нагревателя камеры")
+            self.assertEqual(m.render("M191", S=40), ["_T_HEATER TEMP=40.0 WAIT=1"])
+            self.assertEqual(m.render("_T_HEATER", TEMP=40), [
+                "SET_FAN_SPEED FAN=chamber_heat_fan SPEED=0.900",
+                "SET_FAN_SPEED FAN=chamber_loop_fan SPEED=0.300",
+                "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=40.0"])
+            self.assertEqual(m.render("_T_HEATER", TEMP=0, WAIT=1), [
+                "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=0",
+                "SET_FAN_SPEED FAN=chamber_heat_fan SPEED=0.000",
+                "SET_FAN_SPEED FAN=chamber_loop_fan SPEED=0.000"])
+            self.assertEqual(m.render("_T_HEATER", TEMP=40, WAIT=1)[-1],
+                             'TEMPERATURE_WAIT SENSOR="heater_generic chamber_heater" MINIMUM=37.0')
+            return
         if self.scenario == "purge_lines":
             self.check_purge_lines(m)
             return
