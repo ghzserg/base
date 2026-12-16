@@ -52,6 +52,13 @@ class Md5FileTest(MatrixCase):
         "plane_commands": (5, 0, True),
         "corrupt_end": (7, 0, True),
         "valid_large": (5, 0, True),
+        "valid_nested": (5, 0, True),
+        "valid_no_final_newline": (5, 0, True),
+        "empty": (3, 3, True),
+        "malformed_md5": (7, 0, True),
+        "duplicate_md5": (7, 0, True),
+        "arc_indented": (4, 0, True),
+        "corrupt_start": (7, 0, True),
     }
 
     def runTest(self):
@@ -77,11 +84,19 @@ class Md5FileTest(MatrixCase):
 
     def make_file(self, work, check):
         name = work / "модель с пробелом.gcode"
+        if check == "valid_nested":
+            name = work / "каталог" / "model\'s [1].gcode"
+            name.parent.mkdir()
         if check == "3mf":
             name = work / "3mf_print" / name.name
             name.parent.mkdir()
         payload = "; печать\nSTART_PRINT\nG1 X12 Y34\nEND_PRINT\n".encode()
-        if check.startswith("arc_"):
+        if check == "empty":
+            name.write_bytes(b"")
+            return name
+        if check == "arc_indented":
+            payload += b"  G2 X10 Y10 I1 J2\n"
+        elif check.startswith("arc_"):
             payload += (b"G3 X10 Y10 I1 J2\n" if check in ("arc_g3", "arc_g3_swap_off")
                         else b"G2 X10 Y10 I1 J2\n")
         if check == "linear_and_other_gcodes":
@@ -96,11 +111,19 @@ class Md5FileTest(MatrixCase):
             content = payload
             if check not in ("missing_md5", "3mf"):
                 digest = hashlib.md5(payload).hexdigest().encode()
-                if check == "corrupt_end":
+                if check == "corrupt_start":
+                    content = payload.replace(b"START_PRINT", b"XTART_PRINT")
+                elif check == "corrupt_end":
                     content = payload.replace(b"END_PRINT", b"END_PRINX")
                 elif check.startswith("corrupt"):
                     content = payload.replace(b"X12", b"X13")
                 content += b"; MD5: " + digest + (b"\r\n" if check == "valid_crlf" else b"\n")
+                if check == "valid_no_final_newline":
+                    content = content.rstrip(b"\n")
+                elif check == "malformed_md5":
+                    content = payload + b"; MD5: invalid\n"
+                elif check == "duplicate_md5":
+                    content += b"; MD5: " + digest + b"\n"
             name.write_bytes(content)
         return name
 
