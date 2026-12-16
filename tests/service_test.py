@@ -193,3 +193,10 @@ class ServiceTest(MatrixCase):
                 "M300 S1318 P50", "M300 S1244 P50", "M300 S1318 P50",
                 "M300 S1244 P50", "M300 S1318 P50", "M300 S987 P50",
                 "M300 S1174 P50", "M300 S1046 P50", "M300 S880 P100"])
+
+        # Служебный вызов клиентских переменных не меняет состояние печати.
+        self.assertEqual(m.render("_CLIENT_VARIABLE"), ["M105"])
+        self.assertEqual(sum(bool(client[k]) for k in ("ad5m", "ad5x", "c5pro")), 1)
+        self.assertLess(client["min_x"], client["max_x"])
+        self.assertLess(client["min_y"], client["max_y"])
+        self.assertTrue(client["min_x"] <= client["custom_park_x"] <= client["max_x"])
