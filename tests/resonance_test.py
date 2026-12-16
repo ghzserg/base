@@ -70,3 +70,11 @@ class ResonanceTest(MatrixCase):
                 self.assertEqual(commands[0].split()[0], "_SET_PIN")
                 self.assertEqual(set(commands[0].split()[1:]),
                                  {f"PIN={pin}", f"VALUE={value}"})
+
+        # Подготовка измерения на C5 требует установленной головы.
+        self.assertEqual(m.render("_GOTO_MID"), [])
+        self.assertEqual(m.render("_GOTO_SHAPER"),
+                         ["_T_IN T=1", "G1 X130 Y130 F6000", "M400"]
+                         if client["c5pro"] else [])
+        self.assertEqual(m.render("_GOTO_END_SHAPER"),
+                         ["_T_OUT NO_Z=0"] if client["c5pro"] else [])
