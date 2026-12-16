@@ -215,7 +215,7 @@ class ServiceTest(MatrixCase):
             p = m.printer
             p["print_stats"]["state"] = "standby"
             p["pause_resume"]["is_paused"] = False
-            p["idle_timeout"]["state"] = "Idle"
+            p.setdefault("idle_timeout", {})["state"] = "Idle"
             for params, suffix in (({}, ""), ({"EXPAND_GPT": 1}, ' PARAMS="--expand-gpt"'),
                                    ({"EXPAND_EXT4": 1}, ' PARAMS="--expand-ext4"')):
                 self.assertEqual(m.render("EXPAND_EMMC", **params),
