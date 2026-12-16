@@ -10,6 +10,12 @@ from historical_test import ContractViolation, Mutation, mutate_source
 
 
 MD5_FILE_MUTATIONS = (
+    Mutation("md5_default_delete", "base#43 / 2dd130d",
+             "corrupt_default", "AD5M-switch", False, "zmod.py",
+             "gcmd.get('DELETE', 'False')", "gcmd.get('DELETE', 'True')", "md5.file.corrupt_default"),
+    Mutation("md5_cancel", "искусственная",
+             "corrupt_keep", "AD5M-switch", False, "zmod.py",
+             'self.gcode.run_script_from_command("CANCEL_PRINT")', "pass", "md5.file.corrupt_keep"),
     Mutation("md5_file_ignore_mismatch", "целостность файла",
              "corrupt_keep", "AD5M-switch", False, "zmod.py",
              "elif digest.hexdigest().encode('ascii') != expected:", "elif False:", "md5.file.corrupt_keep"),
