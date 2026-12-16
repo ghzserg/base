@@ -5,10 +5,10 @@ from harness import MatrixCase
 
 
 class Ad5xSpecializedTest(MatrixCase):
-    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}), ("cutting", {}), ("preclear", {}))
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}), ("cutting", {}), ("preclear", {}), ("purge_lines", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning", "cutting", "preclear")):
+        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning", "cutting", "preclear", "purge_lines")):
             self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
         m = self.macros()
         p = m.printer
@@ -28,6 +28,8 @@ class Ad5xSpecializedTest(MatrixCase):
                              [["G1", axis] for axis in
                               ("X90", "X130", "Y-5", "X90", "Y-3",
                                "X130", "Y-5", "X90", "Y-3", "X110")])
+        elif self.scenario == "purge_lines":
+            self.check_purge_lines(m)
         elif self.scenario == "preclear":
             self.check_preclear(m)
         elif self.scenario == "cutting":
@@ -272,3 +274,25 @@ class Ad5xSpecializedTest(MatrixCase):
             self.assertIn(f"TEMPERATURE_WAIT SENSOR=extruder MINIMUM={low-3} MAXIMUM={low+3}", commands)
             self.assertEqual(commands[-3:], ["M106 S0", "G1 Z5 F6000", "M400"])
         self.assertEqual(m.render("_CLEAR_TRAP")[1:], ["CLEAR_NOZZLE"])
+
+    def check_purge_lines(self, m):
+        expected = {
+            "_CLEAR1": ["G90", "M83", "G1 E-0.2 F800", "G1 Z3 F6000",
+                        "G1 X50 Y220 Z0.25 F4800", "M400", "G1 X70 E3 F900",
+                        "G1 X200 E10 F1800", "G0 Y219.6", "G1 X130 E5 F1800", "G92 E0"],
+            "_CLEAR2": ["G90", "M83", "G1 E-0.2 F800", "G1 Z3 F6000",
+                        "G1 X220 Y0 Z0.2 F6000", "M400", "G1 Z0.2 F1200",
+                        "G1 E2 F800", "G1 X130 E9 F1000", "G1 X50 E12.5 F1000",
+                        "G1 E-0.2 F800", "G92 E0"],
+            "_CLEAR3": ["G90", "M83", "G1 Z3 F6000", "G1 E-0.2 F800",
+                        "G1 X190 Y0 Z0.2 F4800", "M400", "G1 X130 E9 F1000",
+                        "G1 X50 E12.5 F1000", "G92 E0"],
+            "_CLEAR4": ["G90", "M83", "G1 Z3 F6000", "G1 E-1.5 F800",
+                        "G1 X220 Y151 F6000", "M400", "G1 E2 F800",
+                        "G1 Y151 Z0.2 F4800", "G1 Y71 E9 F1000",
+                        "G1 Y11 E12.5 F1000", "G92 E0"],
+        }
+        for name, commands in expected.items():
+            with self.subTest(macro=name):
+                self.assertEqual([c.split(";")[0].strip() for c in m.render(name)[1:]],
+                                 commands)
