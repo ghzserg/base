@@ -35,13 +35,12 @@ MD5_FILE_MUTATIONS = (
     Mutation("md5_file_no_arc_warning", "дуги",
              "arc_g2", "AD5M-switch", False, "zmod.py",
              "if name not in commands:", "if False:", "md5.file.arc_g2"),
-    Mutation("md5_reuse_other_file", "целостность / повторная печать",
+    Mutation("md5_skip_explicit", "целостность / повторная проверка",
              "cached_other_file", "AD5M-switch", False, "zmod.py",
-             "if identity == prechecked:", "if prechecked is not None:", "md5.file.cached_other_file"),
-    Mutation("md5_reuse_changed_file", "целостность / изменённый файл",
+             "        digest = hashlib.md5()", "        return\n        digest = hashlib.md5()", "md5.file.cached_other_file"),
+    Mutation("md5_skip_changed", "целостность / изменённый файл",
              "cached_changed_file", "AD5X", False, "zmod.py",
-             "if identity == prechecked:", "if prechecked is not None and identity[0] == prechecked[0]:",
-             "md5.file.cached_changed_file"),
+             "elif digest.hexdigest().encode('ascii') != expected:", "elif False:", "md5.file.cached_changed_file"),
     Mutation("md5_no_throttle", "паузы реактора",
              "valid_large", "AD5M-switch", False, "zmod.py",
              "if now - self._throttle_t >= WORK_SLICE:", "if False:", "md5.file.valid_large"),
@@ -57,10 +56,10 @@ MD5_FILE_MUTATIONS = (
              "valid", "AD5X", False, "zmod.py",
              'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n            if unsupported:',
              'gcmd.respond_info(message.replace("{filename}", filename))\n            if unsupported:', "md5.file.valid"),
-    Mutation("md5_cached_silent", "консоль / повторное использование результата",
+    Mutation("md5_repeat_silent", "консоль / повторная проверка",
              "cached_same_file", "C5-Pro", False, "zmod.py",
-             'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n                    return',
-             "pass\n                    return", "md5.file.cached_same_file"),
+             'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n                # Обрабатываем',
+             "pass\n                # Обрабатываем", "md5.file.cached_same_file"),
     Mutation("md5_per_line_hash", "производительность / хеширование по строкам",
              "valid_large", "AD5M-switch", False, "zmod.py",
              "digest.update(block[hashed:])",
@@ -263,7 +262,6 @@ class Md5FileTest(MatrixCase):
             module.lang = "en"
             module.md5_messages = dict.fromkeys(("started", "cached", "missing", "verified", "mismatch", "deleted", "failed", "unsupported"), "")
             module.sdcard_dirname = str(work)
-            module._md5_checked = None
             # Время действительно проходит, в том числе внутри длинной строки.
             clock = count(step=namespace["WORK_SLICE"])
             pauses = []
@@ -298,11 +296,10 @@ class Md5FileTest(MatrixCase):
                     valid = self.make_file(other, "valid")
                 params["FILENAME"] = str(valid)
                 module.cmd_CHECK_MD5(gcmd)
-                self.assertIsNotNone(module._md5_checked)
                 if check == "cached_changed_file":
                     info = name.stat()
                     name.write_bytes(before)
-                    os.utime(name, ns=(info.st_atime_ns, info.st_mtime_ns + 1000000000))
+                    os.utime(name, ns=(info.st_atime_ns, info.st_mtime_ns))
                 params.clear()
                 module.virtual_sdcard = SimpleNamespace(file_path=lambda: str(name))
                 calls.clear()
@@ -333,6 +330,8 @@ class Md5FileTest(MatrixCase):
             wanted_calls = (["SAVE_VARIABLE VARIABLE=check_md5 VALUE=0", "CANCEL_PRINT"]
                             if reject else [] if check in ("3mf", "unzip")
                             else ["SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"])
+            if check not in ("3mf", "unzip"):
+                wanted_calls.insert(0, "SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")
             wanted = (reject, expected[1], wanted_calls, warning, expected[2])
             actual = (rejected, name.exists(), calls,
                       any("Unsupported commands:" in msg for msg in messages),
@@ -341,9 +340,7 @@ class Md5FileTest(MatrixCase):
                 raise ContractViolation("md5.file." + check, f"{actual} вместо {wanted}")
             # Проверяем именно видимые в консоли сообщения, их порядок и
             # отсутствие ложного «MD5 совпала» после предупреждения/ошибки.
-            if reuse:
-                info = [f"info MD5 check already completed for {name}. No repeated check needed."]
-            elif check in ("missing_name", "missing_file", "fifo", "directory", "3mf", "unzip"):
+            if check in ("missing_name", "missing_file", "fifo", "directory", "3mf", "unzip"):
                 info = []
             else:
                 info = [f"info Started MD5 check {name}"]
@@ -352,8 +349,8 @@ class Md5FileTest(MatrixCase):
             actual_info = [msg for msg in messages if not msg.startswith("!! ")]
             if actual_info != info:
                 raise ContractViolation("md5.file." + check, f"{actual_info} вместо {info}")
-            if reuse and pauses:
-                raise ContractViolation("md5.file." + check, "Повторная проверка прочитала файл")
+            if reuse and not updates:
+                raise ContractViolation("md5.file." + check, "Повторная проверка не прочитала файл")
             if name.is_file():
                 self.assertEqual(name.read_bytes(), b"new upload" if check == "replaced_during_scan" else before)
             if len(os.listdir("/proc/self/fd")) != descriptors:
@@ -441,7 +438,7 @@ class Md5FileTest(MatrixCase):
 
             boundaries = {"TEST_MD_MARK", "CANCEL_PRINT"}
 
-            def execute(name, reject=False, delete=True, explicit=False, reused=False):
+            def execute(name, reject=False, delete=True, explicit=False):
                 responses.clear()
                 command = f'CHECK_MD5 DELETE={delete}'
                 if explicit:
@@ -470,7 +467,7 @@ class Md5FileTest(MatrixCase):
                 started = "info " + m.config.get("zmod", "md5_started").replace("{filename}", str(name))
                 verified = "info " + m.config.get("zmod", "md5_verified").replace("{filename}", str(name))
                 cached_msg = "info " + m.config.get("zmod", "md5_cached").replace("{filename}", str(name))
-                expected_info = [cached_msg] if reused else [started] if reject else [started, verified]
+                expected_info = [started] if reject else [started, verified]
                 self.assertEqual([msg for msg in responses if msg in (started, verified, cached_msg)],
                                  expected_info, responses)
                 self.assertEqual(save.allVariables["check_md5"], int(not reject))
@@ -480,14 +477,14 @@ class Md5FileTest(MatrixCase):
                 self.assertEqual(commands.count("CANCEL_PRINT"), int(reject))
                 self.assertEqual("TEST_MD_MARK" in commands, not reject)
 
-            # Повторный запуск не подменяем ручным сбросом check_md5.
+            # Каждый явный вызов проверяет файл заново.
             first = self.make_file(work, "valid")
             with patch.object(module, "_throttle", wraps=module._throttle) as throttle:
                 execute(first, explicit=True)
                 self.assertGreater(throttle.call_count, 0)
                 throttle.reset_mock()
-                execute(first, reused=True)
-                self.assertEqual(throttle.call_count, 0)
+                execute(first, explicit=True)
+                self.assertGreater(throttle.call_count, 0)
                 execute(first)
                 self.assertGreater(throttle.call_count, 0)
 
@@ -521,11 +518,9 @@ class Md5FileTest(MatrixCase):
                 module._run_prepared_print(0., pending)
             self.assertEqual(called, [True])
             self.assertTrue(all(record.getMessage() == "MD5 preparation failed" for record in log.records), log.output)
-            self.assertIsNone(module._md5_checked)
             self.assertIsNone(module._print_pending)
             with patch.object(module, "_throttle", wraps=module._throttle) as throttle:
                 execute(first)
                 self.assertGreater(throttle.call_count, 0)
             execute(first, explicit=True)
             host.execute("_ZMOD_CANCEL_PREPARED")
-            self.assertIsNone(module._md5_checked)
