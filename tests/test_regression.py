@@ -1,5 +1,6 @@
 """Последовательный запуск регрессионных тестов Z-Mod."""
 import argparse
+import ast
 import io
 import itertools
 import logging
@@ -10,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import BASE, DEPS, GENERATOR_PYTHON, LANGS, PROFILES, MatrixContext, klipper_dir
+from harness import BASE, DEPS, GENERATOR_PYTHON, LANGS, PROFILES, MatrixContext, Macros, klipper_dir
 from regression_matrix import (REDUCIBLE, Observation, build_groups, case_id,
                                group_key, plan, read_matrix, resolve, source_key, write_matrix)
 from config_test import ConfigTest
@@ -258,12 +259,44 @@ def main():
                 buckets = build_groups(tests, result.signatures)
                 learned[name] = {"fingerprint": fingerprint, "buckets": buckets}
                 print(f"{name}: выполнено {len(tests)}, потенциальный FAST {len(buckets)}", flush=True)
-        # Учёт по каждому сочетанию, а не только объединение имён макросов.
+        # Классификация каждой реализации, включая смешанные имена.
         coverage = {}
-        functional_keys = {(profile.name, lang, screen, new) for profile, lang, screen, new in matrix}
-        inventory = {key: names for key, names in context.inventory.items() if key in functional_keys}
-        for key, names in inventory.items():
-            for macro in names:
+        nonfunctional = {}
+        inventory = {}
+        for profile, lang, screen, new in matrix:
+            key = (profile.name, lang, screen, new)
+            _, cfg, directory = context.config(profile, lang, screen, new)
+            inventory[key] = context.inventory[key]
+            templates = context.compiled_templates[(directory / "extras/gcode_macro.py").read_bytes()]
+            macros = Macros(cfg, profile, lang, new, directory, templates)
+            for section in cfg.sections():
+                if not section.startswith("gcode_macro "):
+                    continue
+                macro = section.split()[1].upper()
+                code = cfg.get(section, "gcode", fallback="")
+                # Jinja даже внутри комментария может выполнять выражения.
+                empty = not any(line.strip() and not line.lstrip().startswith((";", "#"))
+                                for line in code.splitlines())
+                empty = empty and not any(token in code for token in ("{", "}"))
+                if empty:
+                    variables = {name[9:]: ast.literal_eval(value)
+                                 for name, value in cfg.items(section)
+                                 if name.startswith("variable_")}
+                    kind = "Переменные" if variables else "Заглушка"
+                    counts = nonfunctional.setdefault((macro, kind), [0, 0, []])
+                    counts[0] += 1
+                    counts[2].append("/".join(map(str, key)))
+                    try:
+                        if macros.render(macro):
+                            raise AssertionError("непустой результат")
+                        if variables and macros.host.objects[section].variables != variables:
+                            raise AssertionError("неверные начальные переменные")
+                    except Exception as exc:
+                        failed = True
+                        print(f"{key}: {macro}: {exc}", flush=True)
+                    else:
+                        counts[1] += 1
+                    continue
                 counts = coverage.setdefault(macro, [0, 0, 0, 0])
                 counts[0] += 1
                 rendered = macro in context.rendered.get(key, set())
@@ -285,15 +318,24 @@ def main():
         missing = [name for name, counts in sorted(coverage.items()) if not counts[3]]
         complete = sum(counts[0] == counts[3] for counts in coverage.values())
         partial = len(coverage) - len(missing) - complete
-        report += (f"\n## Покрытие макросов (инвентаризация, не критерий PASS)\n\n"
+        report += (f"\n## Функциональное покрытие макросов (не критерий PASS)\n\n"
                    f"Сочетаний с загруженным конфигом: {len(inventory)}/{len(matrix)}. "
-                   f"Имен макросов: {len(coverage)}; ни разу не выполнено: {len(missing)}. "
+                   f"Функциональных имён макросов: {len(coverage)}; ни разу не выполнено: {len(missing)}. "
                    f"Во всех применимых сочетаниях: {complete}; частично: {partial}.\n\n"
                    "| Макрос | Определён | Отдельный рендер | В цепочке | Охвачено сочетаний |\n"
                    "|---|---:|---:|---:|---:|\n")
         for name, counts in sorted(coverage.items()):
             report += "| `" + name + "` | " + " | ".join(map(str, counts)) + " |\n"
         report += "\nТолько реально выполненные успешные сценарии. EQUIVALENT не считается покрытием.\n"
+    if nonfunctional:
+        report += "\n## Заглушки и хранилища переменных\n\n"
+        for kind in ("Заглушка", "Переменные"):
+            entries = [v for (name, k), v in nonfunctional.items() if k == kind]
+            report += (f"{kind}: {len(entries)} имён, "
+                       f"{sum(v[1] for v in entries)}/{sum(v[0] for v in entries)} реализаций проверено.\n")
+        report += "\n| Макрос | Категория | Проверено | Всего | Конфигурации |\n|---|---|---:|---:|---|\n"
+        for (name, kind), (total, passed, keys) in sorted(nonfunctional.items()):
+            report += f"| {name} | {kind} | {passed} | {total} | {', '.join(keys)} |\n"
     print(report, flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
