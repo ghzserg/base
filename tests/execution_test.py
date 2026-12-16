@@ -178,7 +178,7 @@ class ExecutionTest(MatrixCase):
                  "RESTORE_GCODE_STATE", "_T_GOTO_TRASH", "SET_FILAMENT_SENSOR",
                  "M104", "M106", "M220", "M221", "SET_VELOCITY_LIMIT", "SET_SKEW",
                  "EXCLUDE_OBJECT_DEFINE", "G92", "SET_GCODE_OFFSET", "ZCONTROL_AUTO",
-                 "LOAD_CELL_TARE", "SET_INPUT_SHAPER", "SDCARD_ENABLE_FFM", "TEST_AFTER_START",
+                 "LOAD_CELL_TARE", "_LOAD_CELL_TARE", "SET_INPUT_SHAPER", "SDCARD_ENABLE_FFM", "TEST_AFTER_START",
                  "SET_SERVO", "_T_IN", "_T_OUT", "IFS_F18",
                  "IFS_MOTION_ON", "IFS_SWITCH_ON", "QUERY_PROBE",
                  "FLASHFORGE_LOAD_CELL_TARE", "RESET_FILAMENT_SENSOR", "SET_PIN", "G4",

@@ -45,6 +45,15 @@ MD5_FILE_MUTATIONS = (
     Mutation("md5_no_throttle", "паузы реактора",
              "valid_large", "AD5M-switch", False, "zmod.py",
              "if now - self._throttle_t >= WORK_SLICE:", "if False:", "md5.file.valid_large"),
+    Mutation("md5_ignore_plane_fallback", "родной Klipper AD5M / выбор плоскости",
+             "plane_fallback", "AD5M-switch", False, "zmod.py",
+             "if self.printer.lookup_object('gcode_macro _G17', None) is not None:",
+             "if False:", "md5.file.plane_fallback"),
+    Mutation("md5_fd_leak", "ошибочный путь / утечка дескриптора",
+             "directory", "AD5M-switch", False, "zmod.py",
+             "with open(filename, 'rb', opener=lambda path, flags:\n                      os.open(path, flags | os.O_NONBLOCK)) as source:",
+             "with os.fdopen(os.open(filename, os.O_RDONLY | os.O_NONBLOCK), 'rb') as source:",
+             "md5.file.directory"),
 )
 
 
@@ -87,7 +96,10 @@ class Md5FileTest(MatrixCase):
         "cached_other_file": (True, True, False),
         "cached_changed_file": (True, True, False),
         "fifo": (True, True, False),
+        "directory": (True, True, False),
         "long_md5": (True, True, False),
+        "plane_fallback": (False, True, False),
+        "replaced_during_scan": (True, True, False),
     }
 
     def runTest(self):
@@ -107,6 +119,9 @@ class Md5FileTest(MatrixCase):
             name.parent.mkdir()
         if check == "fifo":
             os.mkfifo(name)
+            return name
+        if check == "directory":
+            name.mkdir()
             return name
         payload = "; печать\nSTART_PRINT\nG1 X12 Y34\nEND_PRINT\n".encode()
         if check == "empty":
@@ -130,7 +145,7 @@ class Md5FileTest(MatrixCase):
                         else b"G2 X10 Y10 I1 J2\n")
         if check == "linear_and_other_gcodes":
             payload += b"G0 X0\nG20\nG21\nG28\nG29\nG30\n"
-        if check == "plane_commands":
+        if check in ("plane_commands", "plane_fallback"):
             payload += b"G17\nG18\nG19\n"
         if check == "valid_large":
             payload += b"G1 X12 Y34\n" * 100000
@@ -165,7 +180,8 @@ class Md5FileTest(MatrixCase):
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             work = Path(path)
             cached = check in ("cached_other_file", "cached_changed_file")
-            filename_case = "corrupt_keep" if cached else check
+            filename_case = ("corrupt_keep" if cached else "corrupt_delete"
+                             if check == "replaced_during_scan" else check)
             name = self.make_file(work, filename_case)
             before = name.read_bytes() if name.is_file() else None
             source = (DEPS / self.profile.repo / ".shell/zmod.py").read_text()
@@ -178,6 +194,10 @@ class Md5FileTest(MatrixCase):
             class CommandError(Exception):
                 pass
             supported = dict.fromkeys(("G2", "G3")) if check.endswith("swap_off") else {}
+            if check == "plane_fallback":
+                supported.update(dict.fromkeys(("G17", "G18", "G19")))
+            module.printer = SimpleNamespace(lookup_object=lambda name, default=None:
+                True if check == "plane_fallback" and name == "gcode_macro _G17" else default)
             module.gcode = SimpleNamespace(gcode_handlers=supported,
                                            run_script_from_command=calls.append)
             module.lang = "en"
@@ -187,15 +207,23 @@ class Md5FileTest(MatrixCase):
             # Время действительно проходит, в том числе внутри длинной строки.
             clock = count(step=namespace["WORK_SLICE"])
             pauses = []
-            module.reactor = SimpleNamespace(monotonic=lambda: next(clock), NOW=0,
-                                             pause=lambda _: pauses.append(1))
+            replacement = work / "replacement"
+            if check == "replaced_during_scan":
+                replacement.write_bytes(b"new upload")
+
+            def pause(_):
+                pauses.append(1)
+                if replacement.exists():
+                    os.replace(replacement, name)
+
+            module.reactor = SimpleNamespace(monotonic=lambda: next(clock), NOW=0, pause=pause)
             params = {"FILENAME": "" if check == "missing_name" else str(name)}
             if check == "relative_path":
                 params["FILENAME"] = name.name
             if check == "corrupt_keep":
                 params["DELETE"] = "False"
-            if check in ("corrupt_delete", "corrupt_delete_lower"):
-                params["DELETE"] = "True" if check == "corrupt_delete" else "true"
+            if check in ("corrupt_delete", "corrupt_delete_lower", "replaced_during_scan"):
+                params["DELETE"] = "true" if check == "corrupt_delete_lower" else "True"
             gcmd = SimpleNamespace(get=params.get, respond_raw=messages.append,
                                    respond_info=messages.append, error=CommandError)
             if cached:
@@ -218,7 +246,9 @@ class Md5FileTest(MatrixCase):
                 calls.clear()
                 messages.clear()
             rejected = False
-            logged = check in ("missing_name", "missing_file", "fifo", "long_md5")
+            logged = check in ("missing_name", "missing_file", "fifo", "directory", "long_md5",
+                               "replaced_during_scan")
+            descriptors = len(os.listdir("/proc/self/fd"))
             try:
                 if logged:
                     with self.assertLogs(level="WARNING") as log:
@@ -234,7 +264,7 @@ class Md5FileTest(MatrixCase):
                                       ValueError if check == "long_md5" else OSError)
             reject = expected[0]
             warning = check in ("arc_g2", "arc_g3", "arc_indented", "arc_tab",
-                                "arc_compact", "arc_lowercase", "plane_commands")
+                                "arc_compact", "arc_lowercase", "plane_commands", "plane_fallback")
             wanted_calls = (["SAVE_VARIABLE VARIABLE=check_md5 VALUE=0", "CANCEL_PRINT"]
                             if reject else [] if check in ("3mf", "unzip")
                             else ["SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"])
@@ -245,7 +275,9 @@ class Md5FileTest(MatrixCase):
             if actual != wanted:
                 raise ContractViolation("md5.file." + check, f"{actual} вместо {wanted}")
             if name.is_file():
-                self.assertEqual(name.read_bytes(), before)
+                self.assertEqual(name.read_bytes(), b"new upload" if check == "replaced_during_scan" else before)
+            if len(os.listdir("/proc/self/fd")) != descriptors:
+                raise ContractViolation("md5.file." + check, "Утечка файлового дескриптора")
             if check in ("valid_large", "valid_long_line") and not pauses:
                 raise ContractViolation("md5.file." + check, "Реактору не отдано управление")
 
@@ -307,6 +339,8 @@ class Md5FileTest(MatrixCase):
                 responses.clear()
                 host.execute(f'CHECK_MD5 FILENAME="{name}"')
                 unsupported = commands - host.dispatch.ready_gcode_handlers.keys()
+                if m.config.has_section("gcode_macro _G17"):
+                    unsupported.update(commands & {"G17", "G18", "G19"})
                 template = m.config.get("zmod", "md5_unsupported")
                 prefix = template.split("{commands}")[0]
                 warning = [msg for msg in responses if prefix in msg]
@@ -378,14 +412,17 @@ class Md5FileTest(MatrixCase):
             execute(first, explicit=True)
             host.get_state_message = lambda: ("ready", "ready")
             host.objects["print_stats"] = SimpleNamespace(state="standby")
+            called = []
             def fail(gcmd):
+                called.append(True)
                 raise gcmd.error("MD5 preparation failed")
-            host.dispatch.register_command("MD5_PREPARE_FAIL", fail)
-            pending = ("MD5_PREPARE_FAIL",)
+            host.dispatch.register_command("TEST_MD_PREPARE_FAIL", fail)
+            pending = ("TEST_MD_PREPARE_FAIL",)
             module._print_pending = pending
             with self.assertLogs(level="WARNING") as log:
                 module._run_prepared_print(0., pending)
-            self.assertTrue(all(record.getMessage() == "MD5 preparation failed" for record in log.records))
+            self.assertEqual(called, [True])
+            self.assertTrue(all(record.getMessage() == "MD5 preparation failed" for record in log.records), log.output)
             self.assertIsNone(module._md5_checked)
             self.assertIsNone(module._print_pending)
             with patch.object(module, "_throttle", wraps=module._throttle) as throttle:

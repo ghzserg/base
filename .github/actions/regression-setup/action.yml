@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: '7aa12575734314eee6eca90ccc94c2b7285501ae'
+        ref: '77c12ea1b124daf7276c9c9b53ff3b4a3dcd9b33'
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
