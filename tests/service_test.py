@@ -209,3 +209,31 @@ class ServiceTest(MatrixCase):
                 ("_PLUGINS_APPLY", "apply", {}, "")):
             self.assertEqual(m.render(macro, **params), [
                 f'RUN_SHELL_COMMAND CMD=chroot PARAMS="python3 /usr/data/zmod/zmod/.shell/plugman/plugman.py {action} {client["model"]}{suffix}"'])
+
+        # Расширение eMMC: только отдельные этапы, вне печати и паузы.
+        if m.config.has_section("gcode_macro EXPAND_EMMC"):
+            p = m.printer
+            p["print_stats"]["state"] = "standby"
+            p["pause_resume"]["is_paused"] = False
+            p["idle_timeout"]["state"] = "Idle"
+            for params, suffix in (({}, ""), ({"EXPAND_GPT": 1}, ' PARAMS="--expand-gpt"'),
+                                   ({"EXPAND_EXT4": 1}, ' PARAMS="--expand-ext4"')):
+                self.assertEqual(m.render("EXPAND_EMMC", **params),
+                                 ["RUN_SHELL_COMMAND CMD=expand_emmc" + suffix])
+            ru = p["configfile"]["settings"].get("zmod", {}).get("language", "en") == "ru"
+            reason = ("Выполняйте этапы отдельно: EXPAND_EMMC, EXPAND_EMMC EXPAND_GPT=1, EXPAND_EMMC EXPAND_EXT4=1"
+                      if ru else "Run stages separately: EXPAND_EMMC, EXPAND_EMMC EXPAND_GPT=1, EXPAND_EMMC EXPAND_EXT4=1")
+            for params in ({"CONFIRM": 1}, {"EXPAND_GPT": 2}, {"EXPAND_EXT4": -1},
+                           {"EXPAND_GPT": 1, "EXPAND_EXT4": 1}):
+                with self.expect_command_error(m.error, reason, "EXPAND_EMMC"):
+                    m.render("EXPAND_EMMC", **params)
+            reason = ("Расширение eMMC запрещено во время печати и паузы" if ru
+                      else "eMMC expansion is blocked during printing and pause")
+            for state, paused, idle in (("printing", False, "Idle"), ("paused", False, "Idle"),
+                                        ("standby", True, "Idle"), ("standby", False, "Printing")):
+                p["print_stats"]["state"] = state
+                p["pause_resume"]["is_paused"] = paused
+                p["idle_timeout"]["state"] = idle
+                for params in ({}, {"EXPAND_GPT": 1}, {"EXPAND_EXT4": 1}):
+                    with self.expect_command_error(m.error, reason, "EXPAND_EMMC"):
+                        m.render("EXPAND_EMMC", **params)
