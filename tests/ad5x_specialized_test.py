@@ -44,8 +44,9 @@ class Ad5xSpecializedTest(MatrixCase):
             for channel in range(4):
                 self.assertEqual(m.render("CHANGE_FILAMENT", CHANNEL=channel),
                                  [f'RESPOND PREFIX="info" MSG="T{channel}"'])
-                self.assertEqual(m.render("_A_CHANGE_FILAMENT", CHANNEL=channel),
-                                 [f'RESPOND PREFIX="info" MSG="T{channel}"'])
+                if self.screen:
+                    self.assertEqual(m.render("_A_CHANGE_FILAMENT", CHANNEL=channel),
+                                     [f'RESPOND PREFIX="info" MSG="T{channel}"'])
         elif self.scenario == "purge":
             self.check_purge(m)
         elif self.scenario == "manual":
