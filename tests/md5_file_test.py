@@ -126,7 +126,7 @@ class Md5FileTest(MatrixCase):
         "cached_other_file": (True, True, False),
         "cached_changed_file": (True, True, False),
         "cached_same_file": (False, True, False),
-        "cached_missing_md5": (False, True, False),
+        "cached_missing_md5": (False, True, True),
         "fifo": (True, True, False),
         "directory": (True, True, False),
         "long_md5": (True, True, False),
