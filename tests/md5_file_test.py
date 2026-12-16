@@ -47,6 +47,11 @@ class Md5FileTest(MatrixCase):
         "arc_g2": (4, 0, True),
         "arc_g3": (4, 0, True),
         "arc_swap_off": (5, 0, True),
+        "arc_g3_swap_off": (5, 0, True),
+        "linear_and_other_gcodes": (5, 0, True),
+        "plane_commands": (5, 0, True),
+        "corrupt_end": (7, 0, True),
+        "valid_large": (5, 0, True),
     }
 
     def runTest(self):
@@ -77,15 +82,23 @@ class Md5FileTest(MatrixCase):
             name.parent.mkdir()
         payload = "; печать\nSTART_PRINT\nG1 X12 Y34\nEND_PRINT\n".encode()
         if check.startswith("arc_"):
-            payload += (b"G3 X10 Y10 I1 J2\n" if check == "arc_g3"
+            payload += (b"G3 X10 Y10 I1 J2\n" if check in ("arc_g3", "arc_g3_swap_off")
                         else b"G2 X10 Y10 I1 J2\n")
+        if check == "linear_and_other_gcodes":
+            payload += b"G0 X0\nG20\nG21\nG28\nG29\nG30\n"
+        if check == "plane_commands":
+            payload += b"G17\nG18\nG19\n"
+        if check == "valid_large":
+            payload += b"G1 X12 Y34\n" * 100000
         if check == "valid_crlf":
             payload = payload.replace(b"\n", b"\r\n")
         if check not in ("missing_name", "missing_file"):
             content = payload
             if check not in ("missing_md5", "3mf"):
                 digest = hashlib.md5(payload).hexdigest().encode()
-                if check.startswith("corrupt"):
+                if check == "corrupt_end":
+                    content = payload.replace(b"END_PRINT", b"END_PRINX")
+                elif check.startswith("corrupt"):
                     content = payload.replace(b"X12", b"X13")
                 content += b"; MD5: " + digest + (b"\r\n" if check == "valid_crlf" else b"\n")
             name.write_bytes(content)
@@ -97,7 +110,7 @@ class Md5FileTest(MatrixCase):
             work = Path(path)
             script = self.prepare_script(work, mutation)
             variables = work / "variables.cfg"
-            swap = int(check != "arc_swap_off")
+            swap = int(check not in ("arc_swap_off", "arc_g3_swap_off"))
             variables.write_text(f"[Variables]\ncheck_md5 = 0\nswap = {swap}\nother = 42\n")
             name = self.make_file(work, check)
             before = name.read_bytes() if name.exists() else None
