@@ -5,10 +5,10 @@ from harness import MatrixCase
 
 
 class Ad5xSpecializedTest(MatrixCase):
-    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}))
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}), ("cutting", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning")):
+        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning", "cutting")):
             self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
         m = self.macros()
         p = m.printer
@@ -28,6 +28,8 @@ class Ad5xSpecializedTest(MatrixCase):
                              [["G1", axis] for axis in
                               ("X90", "X130", "Y-5", "X90", "Y-3",
                                "X130", "Y-5", "X90", "Y-3", "X110")])
+        elif self.scenario == "cutting":
+            self.check_cutting(m)
         elif self.scenario == "cleaning":
             self.check_cleaning(m)
         elif self.scenario == "slots":
@@ -212,3 +214,37 @@ class Ad5xSpecializedTest(MatrixCase):
                           f"G1 Y{client['custom_park_y']} F5000"] * 3)
         self.assertEqual(m.render("_MOVE_TO_CUT_PREPARE_POSITION", MOVE_SPEED=12000),
                          ["G90", f"G1 Y{client['min_y']} F12000", "G1 X20 F12000"])
+
+    def check_cutting(self, m):
+        p = m.printer
+        client = p["gcode_macro _CLIENT_VARIABLE"]
+        pos = {"x": client["min_x"] + 1, "y": client["max_y"] / 2, "z": 5.}
+        p["gcode_move"]["gcode_position"] = pos
+        self.assertEqual(m.render("_MOVE_TO_NEAREST_EDGE", MOVE_SPEED=12000),
+                         ["G90", f"G1 X{client['min_x']} F12000"])
+        self.assertEqual(m.render("_PREPARE_GOTO_TRASH_OR_WIPE"), [])
+        p["print_stats"]["state"] = "printing"
+        self.assertEqual(m.render("_PREPARE_GOTO_TRASH_OR_WIPE", SPEED=12000)[1:],
+                         ["_MOVE_TO_NEAREST_EDGE MOVE_SPEED=12000",
+                          f"G1 Y{client['max_y']} F12000"])
+        self.assertEqual(m.render("_GOTO_TRASH_STANDARD", SPEED=12000)[2:],
+                         ["G90", "M400", f"G1 X{client['custom_park_x']} F12000",
+                          "M400", f"G1 Y{client['max_y']} F12000",
+                          f"G1 Y{client['custom_park_y']} F3000", "M400"])
+        pos.update(x=client["custom_park_x"], y=client["custom_park_y"])
+        self.assertEqual(m.render("_GOTO_TRASH_STANDARD")[2:], ["M400"])
+        self.assertEqual(m.render("_PREPARE_GOTO_TRASH_OR_WIPE"), [])
+
+        m.variables["use_trash_on_print"] = 1
+        p["extruder"]["temperature"] = 205.
+        commands = m.render("_CUT_PRUTOK", FILAMENT_UNLOAD_BEFORE_CUTTING=2,
+                            FILAMENT_UNLOAD_AFTER_CUTTING=7, FILAMENT_EXTRUDER_SPEED=240)
+        self.assertEqual(commands[1:7], ["G92 E0", "_DISABLE_SENSOR",
+                         "G1 E-2.0 F480.0", "M400", "_ENABLE_SENSOR",
+                         "_MOVE_TO_CUT_PREPARE_POSITION"])
+        self.assertEqual(commands[-9:], ["G1 Y-7.5 F1800", "G1 X-2.5 F600",
+                         "M400", "G92 E0", "_DISABLE_SENSOR", "G1 E-7.0 F480.0",
+                         "G1 X20 F1800", "M400", "_ENABLE_SENSOR"])
+        p["extruder"]["temperature"] = 190.
+        cold = m.render("_CUT_PRUTOK", FILAMENT_UNLOAD_BEFORE_CUTTING=2)
+        self.assertNotIn("G1 E-2.0 F600.0", cold)
