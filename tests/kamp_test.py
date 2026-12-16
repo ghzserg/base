@@ -53,11 +53,8 @@ class KampTest(MatrixCase):
         kamp.update(fast_x_start=px, fast_y_start=py,
                     fast_x_end=px + 40., fast_y_end=py + 40.)
         p["toolhead"]["position"] = dict(x=px, y=py, z=0.)
-        settings = p["configfile"]["settings"]
-        p["toolhead"]["axis_maximum"] = {
-            axis: float(settings["stepper_" + axis]["position_max"])
-            for axis in ("x", "y", "z")
-        }
+        p["toolhead"]["axis_maximum"] = dict(x=float(client["max_x"]),
+                                             y=float(client["max_y"]), z=0.)
         park = m.render("_SMART_PARK")
         xy = next(c for c in park if c.startswith("G0 X"))
         self.assertEqual(xy, f"G0 X{px - 5.} Y{py - 5.} F3000.0")
