@@ -3,12 +3,15 @@ from harness import MatrixCase
 
 
 class C5SpecializedTest(MatrixCase):
-    SCENARIOS = (("calibration", {}), ("sensors", {}), ("wiper", {}), ("colors", {}))
+    SCENARIOS = (("calibration", {}), ("sensors", {}), ("wiper", {}), ("colors", {}), ("purge_lines", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_c5pro" or (self.screen and self.scenario not in ("wiper", "colors")):
+        if self.profile.repo != "z_c5pro" or (self.screen and self.scenario not in ("wiper", "colors", "purge_lines")):
             self.skipTest("Управление головами C5 без родного экрана")
         m = self.macros()
+        if self.scenario == "purge_lines":
+            self.check_purge_lines(m)
+            return
         if self.scenario == "colors":
             self.assertEqual(m.render("COLOR"), ["GET_ZCOLOR"])
             self.assertEqual(m.render("RESET_ZCOLOR"), [
@@ -88,3 +91,31 @@ class C5SpecializedTest(MatrixCase):
             'RESPOND TYPE=command MSG="action:prompt_text Door open"',
             'RESPOND TYPE=command MSG="action:prompt_footer_button Ok|RESPOND TYPE=command MSG=action:prompt_end|primary"',
             'RESPOND TYPE=command MSG="action:prompt_show"'])
+
+    def check_purge_lines(self, m):
+        expected = {
+            "_CLEAR1": ["G90", "M83", "G1 E-0.2 F800", "G1 Z3 F6000",
+                        "G1 X50 Y256 Z0.25 F4800", "M400", "G1 X70 E3 F900",
+                        "G1 X200 E10 F1800", "G0 Y255.6", "G1 X130 E5 F1800", "G92 E0"],
+            "_CLEAR2": ["G90", "M83", "G1 E-0.2 F800", "G1 Z3 F6000",
+                        "G1 X256 Y0 Z0.2 F6000", "M400", "G1 Z0.2 F1200",
+                        "G1 E2 F800", "G1 X130 E9 F1000", "G1 X50 E12.5 F1000",
+                        "G1 E-0.2 F800", "G92 E0"],
+            "_CLEAR3": ["G90", "M83", "G1 Z3 F6000", "G1 X190 Y0 Z0.2 F4800",
+                        "M400", "G1 X130 E9 F1000", "G1 X50 E12.5 F1000", "G92 E0"],
+            "_CLEAR4": ["G90", "M83", "G1 Z3 F6000", "G1 E-1.5 F800",
+                        "G1 X256 Y151 F6000", "M400", "G1 E2 F800",
+                        "G1 Y151 Z0.2 F4800", "G1 Y71 E9 F1000",
+                        "G1 Y11 E12.5 F1000", "G92 E0"],
+        }
+        for name, commands in expected.items():
+            with self.subTest(macro=name):
+                self.assertEqual(m.render(name)[1:], commands)
+        for pause in (0, 2):
+            commands = [c.split("#")[0].strip() for c in m.render("_CLEAR_TRAP", NEED_PAUSE=pause)]
+            self.assertEqual(commands, [
+                f"G4 P{pause * 1000}", "G0 X250 Y250 F16000", "G0 X269 Y254 F8000",
+                "_SAVE_MOTION_LIMITS", "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=5",
+                "SET_VELOCITY_LIMIT ACCEL=3000"] +
+                ["G2 J1 F3000", "G3 J-2 F3000", "G3 I-3 F6000", "G2 I3 F6000"] * 3 +
+                ["_RESTORE_MOTION_LIMITS", "G1 X254 Y254"])
