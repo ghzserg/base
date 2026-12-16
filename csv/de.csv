@@ -172,6 +172,7 @@ Material selection for loading;Materialauswahl für Ladung
 Material selection;Materialauswahl
 Maximum map: %.3f mm | Last probe: %.3f mm;Mesh-Maximum: %.3f mm | Letzte Messung: %.3f mm
 MD5 check failed. Print canceled.;MD5-Prüfung fehlgeschlagen. Druck abgebrochen.
+Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.;Nicht unterstützte Befehle: {commands}. Prüfen Sie die Einstellungen für Bogenapproximation und Z-Hop in Orca.
 MD5 check started;MD5-Prüfung gestartet
 MD5: disabled;MD5: deaktiviert
 MD5: enabled;MD5: aktiviert

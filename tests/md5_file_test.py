@@ -1,11 +1,16 @@
 """Проверка настоящего Python CHECK_MD5 и обработки его результата в Klipper."""
 import hashlib
+import os
 import tempfile
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from harness import DEPS, MatrixCase, load_module
 from historical_test import ContractViolation, Mutation, mutate_source
+from module_registry_test import selected_mod_source
+from sd_source import load_virtual_sd, virtual_sd_source
 
 
 MD5_FILE_MUTATIONS = (
@@ -30,6 +35,16 @@ MD5_FILE_MUTATIONS = (
     Mutation("md5_file_no_arc_warning", "дуги",
              "arc_g2", "AD5M-switch", False, "zmod.py",
              "if name not in commands:", "if False:", "md5.file.arc_g2"),
+    Mutation("md5_reuse_other_file", "целостность / повторная печать",
+             "cached_other_file", "AD5M-switch", False, "zmod.py",
+             "if identity == prechecked:", "if prechecked is not None:", "md5.file.cached_other_file"),
+    Mutation("md5_reuse_changed_file", "целостность / изменённый файл",
+             "cached_changed_file", "AD5X", False, "zmod.py",
+             "if identity == prechecked:", "if prechecked is not None and identity[0] == prechecked[0]:",
+             "md5.file.cached_changed_file"),
+    Mutation("md5_no_throttle", "паузы реактора",
+             "valid_large", "AD5M-switch", False, "zmod.py",
+             "if now - self._throttle_t >= WORK_SLICE:", "if False:", "md5.file.valid_large"),
 )
 
 
@@ -66,21 +81,33 @@ class Md5FileTest(MatrixCase):
         "arc_compact": (False, True, False),
         "arc_lowercase": (False, True, False),
         "corrupt_start": (True, True, False),
+        "unzip": (False, True, False),
+        "valid_long_line": (False, True, False),
+        "relative_path": (False, True, False),
+        "cached_other_file": (True, True, False),
+        "cached_changed_file": (True, True, False),
+        "fifo": (True, True, False),
+        "long_md5": (True, True, False),
     }
 
     def runTest(self):
         for check in self.CASES:
             self.run_contract(check)
         self.check_macros()
+        if self.profile.name == "AD5M-switch" and self.screen and not self.new and self.lang == "en":
+            self.check_macros(legacy=True)
 
     def make_file(self, work, check):
         name = work / "модель с пробелом.gcode"
         if check == "valid_nested":
             name = work / "каталог" / "model\'s [1].gcode"
             name.parent.mkdir()
-        if check == "3mf":
-            name = work / "3mf_print" / name.name
+        if check in ("3mf", "unzip"):
+            name = work / ("3mf_print" if check == "3mf" else "unzip") / name.name
             name.parent.mkdir()
+        if check == "fifo":
+            os.mkfifo(name)
+            return name
         payload = "; печать\nSTART_PRINT\nG1 X12 Y34\nEND_PRINT\n".encode()
         if check == "empty":
             name.write_bytes(b"")
@@ -107,11 +134,13 @@ class Md5FileTest(MatrixCase):
             payload += b"G17\nG18\nG19\n"
         if check == "valid_large":
             payload += b"G1 X12 Y34\n" * 100000
+        if check == "valid_long_line":
+            payload += b";" + b"x" * (2 * 1024 * 1024) + b"\n"
         if check == "valid_crlf":
             payload = payload.replace(b"\n", b"\r\n")
         if check not in ("missing_name", "missing_file"):
             content = payload
-            if check not in ("missing_md5", "3mf"):
+            if check not in ("missing_md5", "3mf", "unzip"):
                 digest = hashlib.md5(payload).hexdigest().encode()
                 if check == "corrupt_start":
                     content = payload.replace(b"START_PRINT", b"XTART_PRINT")
@@ -126,6 +155,8 @@ class Md5FileTest(MatrixCase):
                     content = payload + b"; MD5: invalid\n"
                 elif check == "duplicate_md5":
                     content += b"; MD5: " + digest + b"\n"
+                elif check == "long_md5":
+                    content = payload + b"; MD5: " + b"0" * 65536 + b"\n"
             name.write_bytes(content)
         return name
 
@@ -133,9 +164,11 @@ class Md5FileTest(MatrixCase):
         expected = self.CASES[check]
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             work = Path(path)
-            name = self.make_file(work, check)
-            before = name.read_bytes() if name.exists() else None
-            source = (DEPS / "z_ff5m" / ".shell/zmod.py").read_text()
+            cached = check in ("cached_other_file", "cached_changed_file")
+            filename_case = "corrupt_keep" if cached else check
+            name = self.make_file(work, filename_case)
+            before = name.read_bytes() if name.is_file() else None
+            source = (DEPS / self.profile.repo / ".shell/zmod.py").read_text()
             if mutation:
                 source = mutate_source(source, mutation)
             namespace = {}
@@ -148,48 +181,80 @@ class Md5FileTest(MatrixCase):
             module.gcode = SimpleNamespace(gcode_handlers=supported,
                                            run_script_from_command=calls.append)
             module.lang = "en"
+            module.md5_messages = dict.fromkeys(("missing", "verified", "mismatch", "deleted", "failed", "unsupported"), "")
             module.sdcard_dirname = str(work)
-            module.reactor = SimpleNamespace(monotonic=lambda: 0.0, NOW=0,
-                                             pause=lambda _: None)
+            module._md5_checked = None
+            # Время действительно проходит, в том числе внутри длинной строки.
+            clock = count(step=namespace["WORK_SLICE"])
+            pauses = []
+            module.reactor = SimpleNamespace(monotonic=lambda: next(clock), NOW=0,
+                                             pause=lambda _: pauses.append(1))
             params = {"FILENAME": "" if check == "missing_name" else str(name)}
+            if check == "relative_path":
+                params["FILENAME"] = name.name
+            if check == "corrupt_keep":
+                params["DELETE"] = "False"
             if check in ("corrupt_delete", "corrupt_delete_lower"):
                 params["DELETE"] = "True" if check == "corrupt_delete" else "true"
             gcmd = SimpleNamespace(get=params.get, respond_raw=messages.append,
                                    respond_info=messages.append, error=CommandError)
+            if cached:
+                if check == "cached_changed_file":
+                    # Предварительно проверяем этот же путь с правильным MD5.
+                    valid = self.make_file(work, "valid")
+                else:
+                    other = work / "other"
+                    other.mkdir()
+                    valid = self.make_file(other, "valid")
+                params["FILENAME"] = str(valid)
+                module.cmd_CHECK_MD5(gcmd)
+                self.assertIsNotNone(module._md5_checked)
+                if check == "cached_changed_file":
+                    info = name.stat()
+                    name.write_bytes(before)
+                    os.utime(name, ns=(info.st_atime_ns, info.st_mtime_ns + 1000000000))
+                params.clear()
+                module.virtual_sdcard = SimpleNamespace(file_path=lambda: str(name))
+                calls.clear()
+                messages.clear()
             rejected = False
+            logged = check in ("missing_name", "missing_file", "fifo", "long_md5")
             try:
-                if check in ("missing_name", "missing_file"):
-                    with self.assertLogs(level="ERROR") as log:
+                if logged:
+                    with self.assertLogs(level="WARNING") as log:
                         module.cmd_CHECK_MD5(gcmd)
                 else:
                     module.cmd_CHECK_MD5(gcmd)
             except CommandError:
                 rejected = True
-            if check in ("missing_name", "missing_file"):
+            if logged:
                 self.assertEqual(len(log.records), 1)
                 self.assertTrue(log.records[0].getMessage().startswith("zmod MD5:"))
-                self.assertIsInstance(log.records[0].exc_info[1], OSError)
+                self.assertIsInstance(log.records[0].exc_info[1],
+                                      ValueError if check == "long_md5" else OSError)
             reject = expected[0]
             warning = check in ("arc_g2", "arc_g3", "arc_indented", "arc_tab",
                                 "arc_compact", "arc_lowercase", "plane_commands")
-            wanted = (reject, expected[1], int(reject),
-                      int(not reject and check != "3mf"), warning,
-                      expected[2])
-            actual = (rejected, name.exists(), calls.count("CANCEL_PRINT"),
-                      calls.count("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"),
+            wanted_calls = (["SAVE_VARIABLE VARIABLE=check_md5 VALUE=0", "CANCEL_PRINT"]
+                            if reject else [] if check in ("3mf", "unzip")
+                            else ["SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"])
+            wanted = (reject, expected[1], wanted_calls, warning, expected[2])
+            actual = (rejected, name.exists(), calls,
                       any("Unsupported commands:" in msg for msg in messages),
                       any("has no MD5 checksum" in msg for msg in messages))
             if actual != wanted:
                 raise ContractViolation("md5.file." + check, f"{actual} вместо {wanted}")
-            if name.exists():
+            if name.is_file():
                 self.assertEqual(name.read_bytes(), before)
+            if check in ("valid_large", "valid_long_line") and not pauses:
+                raise ContractViolation("md5.file." + check, "Реактору не отдано управление")
 
-    def check_macros(self):
+    def check_macros(self, legacy=False):
         m = self.macros()
         host = m.host
         self.assertEqual(m.render("_CHECK_START_PRINT", FILENAME="test.gcode"),
                          ['RUN_SHELL_COMMAND CMD=check_start_print PARAMS="test.gcode"'])
-        _, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
+        tree, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             work = Path(path)
             variables = work / "variables.cfg"
@@ -197,36 +262,135 @@ class Md5FileTest(MatrixCase):
             m.config.set("save_variables", "filename", str(variables))
             host.objects["aio_executor"] = SimpleNamespace(
                 allocate_executor=lambda _: SimpleNamespace(
-                    submit=lambda func, *args, **kwargs: func(*args, **kwargs)))
+                    submit=lambda func, *args, **kwargs: func(*args, **kwargs),
+                    wrap_obj=lambda obj: obj))
             save = load_module(directory, "extras/save_variables.py").load_config(
                 host.section(m.config, "save_variables"))
             host.objects["save_variables"] = save
-            namespace = {}
-            source = (DEPS / "z_ff5m" / ".shell/zmod.py").read_text()
-            exec(compile(source, "zmod.py", "exec"), namespace)
-            module = namespace["zmod"].__new__(namespace["zmod"])
-            module.gcode = host.dispatch
-            module.lang = self.lang
-            module.sdcard_dirname = str(work)
-            module.reactor = SimpleNamespace(monotonic=lambda: 0.0, NOW=0,
-                                             pause=lambda _: None)
-            host.dispatch.register_command("CHECK_MD5", module.cmd_CHECK_MD5)
-            for check, reject in (("valid", False), ("corrupt_delete", True),
-                                  ("valid", False)):
-                host.execute("SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")
+
+            # Берём именно установленный модуль выбранного профиля.
+            selected = selected_mod_source(tree, directory, self.new, "zmod")
+            self.assertFalse(m.config.has_section("gcode_macro CHECK_MD5"))
+            if legacy:
+                section = "gcode_macro CHECK_MD5"
+                m.config.add_section(section)
+                m.config.set(section, "gcode", "LEGACY_MD5")
+                host.objects[section] = host.macro.GCodeMacro(host.section(m.config, section))
+                old_handler = host.dispatch.ready_gcode_handlers["CHECK_MD5"]
+            module = load_module(selected.parent, selected.name).load_config(
+                host.section(m.config, "zmod"))
+            host.objects["zmod"] = module
+            sd_source = virtual_sd_source(tree, directory, self.new)
+            sd_class = load_virtual_sd(sd_source, tree, self.context.work).VirtualSD
+            sd = sd_class.__new__(sd_class)
+            sd.current_file = sd.work_timer = None
+            sd.sdcard_dirname = str(work)
+            host.objects["virtual_sdcard"] = sd
+            host.reactor.NOW = 0.
+            host.reactor.pause = lambda _: None
+            host.send_event("klippy:ready")
+            self.assertIn("CHECK_MD5", host.dispatch.ready_gcode_handlers)
+            if legacy:
+                self.assertIsNot(host.dispatch.ready_gcode_handlers["CHECK_MD5"], old_handler)
+
+            # Реальные обработчики дуг и плоскостей из выбранного Klipper.
+            if m.config.has_section("gcode_arcs"):
+                host.objects["gcode_move"] = SimpleNamespace()
+                host.objects["gcode_arcs"] = load_module(directory, "extras/gcode_arcs.py").load_config(
+                    host.section(m.config, "gcode_arcs"))
+                self.assertIn("G2", host.dispatch.ready_gcode_handlers)
+                self.assertIn("G3", host.dispatch.ready_gcode_handlers)
+            responses = []
+            host.dispatch.register_output_handler(responses.append)
+            for check, commands in (("arc_g2", {"G2"}), ("plane_commands", {"G17", "G18", "G19"})):
                 name = self.make_file(work, check)
-                command = f'CHECK_MD5 FILENAME="{name}" DELETE=True\nTEST_MD_MARK'
-                boundaries = {"TEST_MD_MARK", "CANCEL_PRINT"}
-                if reject:
-                    reason = (f"MD5 файла {name} не совпадает. Файл удалён." if self.lang == "ru"
-                              else f"File {name} MD5 mismatch. File deleted.")
-                    with self.expect_command_error(m.error, reason):
-                        host.execute(command, boundaries=boundaries)
-                else:
-                    host.execute(command, boundaries=boundaries)
+                responses.clear()
+                host.execute(f'CHECK_MD5 FILENAME="{name}"')
+                unsupported = commands - host.dispatch.ready_gcode_handlers.keys()
+                template = m.config.get("zmod", "md5_unsupported")
+                prefix = template.split("{commands}")[0]
+                warning = [msg for msg in responses if prefix in msg]
+                self.assertEqual(len(warning), int(bool(unsupported)))
+                if unsupported:
+                    self.assertEqual(warning, ["!! " + template.replace("{commands}", ", ".join(sorted(unsupported)))])
+
+            boundaries = {"TEST_MD_MARK", "CANCEL_PRINT"}
+
+            def execute(name, reject=False, delete=True, explicit=False):
+                command = f'CHECK_MD5 DELETE={delete}'
+                if explicit:
+                    command += f' FILENAME="{name}"'
+                command += "\nTEST_MD_MARK"
+                with name.open("rb") as current:
+                    sd.current_file = current
+                    try:
+                        if reject:
+                            template = m.config.get("zmod", "md5_deleted" if delete else "md5_mismatch")
+                            reason = template.replace("{filename}", str(name))
+                            if self.lang == "ru":
+                                expected = f"В файле {name} не совпала MD5 сумма. "
+                                expected += "Файл удален. " if delete else ""
+                                self.assertEqual(reason, expected + "Печать отменена")
+                            elif self.lang == "en":
+                                expected = f"File {name} MD5 mismatch. "
+                                expected += "File deleted. " if delete else ""
+                                self.assertEqual(reason, expected + "Print canceled")
+                            with self.expect_command_error(m.error, reason):
+                                host.execute(command, boundaries=boundaries)
+                        else:
+                            host.execute(command, boundaries=boundaries)
+                    finally:
+                        sd.current_file = None
                 self.assertEqual(save.allVariables["check_md5"], int(not reject))
                 self.assertEqual(save.allVariables["other"], 42)
-                self.assertEqual(name.exists(), not reject)
+                self.assertEqual(name.exists(), not (reject and delete))
                 commands = [entry[1] for entry in host.trace]
                 self.assertEqual(commands.count("CANCEL_PRINT"), int(reject))
                 self.assertEqual("TEST_MD_MARK" in commands, not reject)
+
+            # Повторный запуск не подменяем ручным сбросом check_md5.
+            first = self.make_file(work, "valid")
+            with patch.object(module, "_throttle", wraps=module._throttle) as throttle:
+                execute(first, explicit=True)
+                self.assertGreater(throttle.call_count, 0)
+                throttle.reset_mock()
+                execute(first)
+                self.assertEqual(throttle.call_count, 0)
+                execute(first)
+                self.assertGreater(throttle.call_count, 0)
+
+            # Успешная проверка A не позволяет запустить повреждённый B.
+            execute(first, explicit=True)
+            other = work / "other"
+            other.mkdir()
+            second = self.make_file(other, "corrupt_delete")
+            execute(second, reject=True)
+
+            # Тот же путь после записи новых данных тоже нужно проверять.
+            execute(first, explicit=True)
+            info = first.stat()
+            first.write_bytes(first.read_bytes().replace(b"X12", b"X13"))
+            os.utime(first, ns=(info.st_atime_ns, info.st_mtime_ns + 1000000000))
+            execute(first, reject=True, delete=False)
+            first = self.make_file(work, "valid")
+
+            # Ошибка отложенной подготовки не оставляет право пропустить проверку.
+            execute(first, explicit=True)
+            host.get_state_message = lambda: ("ready", "ready")
+            host.objects["print_stats"] = SimpleNamespace(state="standby")
+            def fail(gcmd):
+                raise gcmd.error("MD5 preparation failed")
+            host.dispatch.register_command("MD5_PREPARE_FAIL", fail)
+            pending = ("MD5_PREPARE_FAIL",)
+            module._print_pending = pending
+            with self.assertLogs(level="WARNING") as log:
+                module._run_prepared_print(0., pending)
+            self.assertTrue(all(record.getMessage() == "MD5 preparation failed" for record in log.records))
+            self.assertIsNone(module._md5_checked)
+            self.assertIsNone(module._print_pending)
+            with patch.object(module, "_throttle", wraps=module._throttle) as throttle:
+                execute(first)
+                self.assertGreater(throttle.call_count, 0)
+            execute(first, explicit=True)
+            host.execute("_ZMOD_CANCEL_PREPARED")
+            self.assertIsNone(module._md5_checked)

@@ -47,6 +47,8 @@ class ModuleRegistryTest(MatrixCase):
             path = selected_mod_source(tree, directory, self.new, name)
             self.assertTrue(path.is_file(), str(path))
             commands, dynamic = declared_commands(path)
+            if name == "zmod":
+                self.assertIn("CHECK_MD5", commands, str(path))
             rows.append(f"{name}: {','.join(sorted(commands)) or '-'}"
                         + (f" (+{dynamic} динамических)" if dynamic else ""))
         print(f"MODULE_REGISTRY {self}: " + "; ".join(rows), flush=True)

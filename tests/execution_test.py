@@ -1,5 +1,6 @@
 """Вложенные макросы и переходы состояния через диспетчер Klipper."""
 import importlib
+import hashlib
 import json
 import logging
 import sys
@@ -19,6 +20,7 @@ class ExecutionTest(MatrixCase):
     SCENARIOS = (("default", {}), ("sd_lifecycle", {"disable_priming": 1, "mesh_test": 0,
                                                   "clear": "_CLEAR1", "force_md5": 0}),
                  ("sd_ifs", {"use_trash_on_print": 2}), ("sd_control", {}),
+                 ("md5_lifecycle", {"force_md5": 1, "disable_priming": 1, "mesh_test": 0}),
                  ("sd_motion_lifecycle", {"disable_priming": 1, "mesh_test": 0,
                                           "clear": "_CLEAR1", "force_md5": 0,
                                           "load_zoffset": 0}),
@@ -222,6 +224,63 @@ class ExecutionTest(MatrixCase):
         duration = (1. if screen else 4.) if self.profile.repo == "z_c5pro" else 10.
         clock, timers = boot_printer(m, directory, variables_file.with_name("native.json"),
                                     zmod_module, hardware, duration)
+        if self.scenario == "md5_lifecycle":
+            # Реальные VirtualSD, CHECK_MD5, START_PRINT, SAVE_VARIABLE и
+            # CANCEL_PRINT. Не подменяем отмену или остановку SD.
+            save = host.objects["save_variables"]
+            mod = host.objects["zmod"]
+            self.assertIn("CHECK_MD5", dispatch.ready_gcode_handlers)
+            self.assertEqual(save.allVariables["force_md5"], 1)
+            first = variables_file.with_name("md5-first.gcode")
+            second = variables_file.with_name("md5-second.gcode")
+            valid = b"CHECK_MD5 DELETE=True\nSD_TEST_MARK ID=1\n"
+            first.write_bytes(valid + b"; MD5: " + hashlib.md5(valid).hexdigest().encode() + b"\n")
+            dispatch.run_script(f'CHECK_MD5 FILENAME="{first}" DELETE=True')
+            self.assertEqual(save.allVariables["check_md5"], 1)
+            dispatch.run_script("M23 md5-first.gcode\nM24")
+            clock.advance(clock.now)
+            self.assertEqual(marks, [1])
+            self.assertEqual(stats.state, "complete")
+            self.assertIsNone(sd.current_file)
+            self.assertIsNone(mod._md5_checked)
+            # Успешная проверка не переносится на другой файл. Проверяем
+            # именно реальный START_PRINT, даже если на диске остался флаг 1.
+            self.assertEqual(save.allVariables["check_md5"], 1)
+            payload = b"START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\nSD_TEST_MARK ID=2\n"
+            second.write_bytes(payload + b"; MD5: " + b"0" * 32 + b"\n")
+            host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+            if client["c5pro"] and screen:
+                # Обмен данными о головах с родной платой — аппаратная граница.
+                dispatch.register_command("_T_PREPARE_RESTORE", None)
+                dispatch.register_command("_T_PREPARE_RESTORE", hardware)
+            heaters.update(heater_bed=60., extruder=210.)
+            calls.clear()
+            reason = cfg.get("zmod", "md5_deleted").replace("{filename}", str(second))
+            with self.assertLogs(level=logging.WARNING) as log:
+                dispatch.run_script("M23 md5-second.gcode\nM24")
+                clock.advance(clock.now)
+            self.assertTrue(all(record.getMessage().rstrip().endswith(reason)
+                                for record in log.records), log.output)
+            self.assertEqual(marks, [1])
+            self.assertFalse(second.exists())
+            self.assertFalse(sd.is_active())
+            self.assertIsNone(sd.current_file)
+            self.assertEqual(sd.file_position, 0)
+            self.assertEqual(stats.state, "cancelled")
+            self.assertEqual(save.allVariables["check_md5"], 0)
+            self.assertEqual(set(heaters.values()), {0.})
+            self.assertFalse(pause.is_paused)
+            self.assertIn("CANCEL_PRINT", host.chained)
+            self.assertIn("_STOP", host.chained)
+
+            # После настоящей отмены тот же файл снова проверяется и читается.
+            dispatch.run_script("M23 md5-first.gcode\nM24")
+            clock.advance(clock.now)
+            self.assertEqual(marks, [1, 1])
+            self.assertEqual(stats.state, "complete")
+            self.assertIsNone(sd.current_file)
+            self.assertEqual(save.allVariables["check_md5"], 1)
+            return
         if self.scenario == "sd_ifs":
             file = variables_file.with_name("ifs.gcode")
             prefix = "T1 ; смена прутка\nSD_TEST_MARK ID=1\nPAUSE\n"

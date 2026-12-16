@@ -172,6 +172,7 @@ Material selection for loading;装填用材料選択
 Material selection;材料選択
 Maximum map: %.3f mm | Last probe: %.3f mm;最大マップ: %.3f mm | 最終プローブ: %.3f mm
 MD5 check failed. Print canceled.;MD5チェック失敗。印刷をキャンセルしました。
+Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.;非対応のコマンド: {commands}。Orcaの円弧近似とZ-Hopの設定を確認してください。
 MD5 check started;MD5チェックを開始
 MD5: disabled;MD5: 無効
 MD5: enabled;MD5: 有効
