@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: '77c12ea1b124daf7276c9c9b53ff3b4a3dcd9b33'
+        ref: '338bb7fef04704b724d2133528724c628591cb0c'
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -76,11 +76,10 @@ runs:
         for repo in z_ad5x z_c5pro; do
           target=.test-deps/$repo/.shell/zmod.py
           if ! cmp -s "$common" "$target"; then
-            test "$(git hash-object "$target")" = ac456db83c65cb954ce27676690646ffa115ef42
+            test "$(git hash-object "$target")" = 9bb33d069cb765d70d64ce0ddb648a5b0db6808c
             cp "$common" "$target"
           fi
           cmp "$common" "$target"
-          sed -i '/^\[gcode_shell_command check_md5\]$/,/^$/d' ".test-deps/$repo/shell.cfg"
         done
     - uses: actions/checkout@v4
       with:

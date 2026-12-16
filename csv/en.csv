@@ -173,6 +173,7 @@ Material selection;Material selection
 Maximum map: %.3f mm | Last probe: %.3f mm;Mesh maximum: %.3f mm | Last probe: %.3f mm
 MD5 check failed. Print canceled.;MD5 check failed. Print canceled.
 Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.;Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.
+MD5 check already completed for {filename}. No repeated check needed.;MD5 check already completed for {filename}. No repeated check needed.
 MD5 check started;MD5 check started
 MD5: disabled;MD5: disabled
 MD5: enabled;MD5: enabled

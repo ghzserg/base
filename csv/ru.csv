@@ -173,6 +173,7 @@ Material selection;Выбор материала
 Maximum map: %.3f mm | Last probe: %.3f mm;Максимум карты: %.3f мм | Последний probe: %.3f мм
 MD5 check failed. Print canceled.;Проверка MD5 завершилась с ошибкой. Печать отменена.
 Unsupported commands: {commands}. Check arc approximation and Z-Hop settings in Orca.;Неподдерживаемые команды: {commands}. Проверьте настройки дуг и Z-Hop в Orca.
+MD5 check already completed for {filename}. No repeated check needed.;Проверка MD5 {filename} уже выполнена. Повторная проверка не требуется.
 MD5 check started;Запущена проверка MD5
 MD5: disabled;MD5: выключено
 MD5: enabled;MD5: включено
