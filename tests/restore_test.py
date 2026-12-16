@@ -46,4 +46,5 @@ class RestoreTest(MatrixCase):
             self.assertEqual(m.render("_AFTER_RESTORE"), [
                 "SDCARD_ENABLE_FFM ENABLE=1",
                 "SDCARD_SET_CHANNEL CHANNEL=98",
-                "GET_ZCOLOR SILENT=1"] if client["ad5x"] else [])
+                "GET_ZCOLOR SILENT=1"] if client["ad5x"] else
+                ["_ENABLE_SENSOR"] if client["c5pro"] and not self.screen else [])
