@@ -34,3 +34,13 @@ class StartPrintTest(MatrixCase):
         self.assertLess(main.index("M140 S60.0"), main.index(wait))
         self.assertLess(main.index(wait), main.index("_RESTORE_MOTION_LIMITS"))
         self.assertIn("KAMP BED_TEMP=60.0 EXTRUDER_TEMP=210.0", m.render("_START_MESH"))
+
+        # Проверяем реальный макрос во всех сочетаниях флагов.
+        for force in (0, 1):
+            for checked in (0, 1):
+                with self.subTest(force_md5=force, check_md5=checked):
+                    m.variables["force_md5"] = force
+                    m.variables["check_md5"] = checked
+                    commands = m.render("_START_PRINT")
+                    self.assertEqual(commands.count("CHECK_MD5 DELETE=True"),
+                                     int(force == 1 and checked == 0))
