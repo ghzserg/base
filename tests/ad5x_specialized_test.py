@@ -5,17 +5,25 @@ from harness import MatrixCase
 
 
 class Ad5xSpecializedTest(MatrixCase):
-    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}))
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_ad5x" or self.screen:
+        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario != "slots"):
             self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
         m = self.macros()
         p = m.printer
         p["print_stats"].update(state="standby", info={"current_layer": 1})
         p["toolhead"].update(homed_axes="xyz", extruder="extruder")
         p["extruder"] = {"target": 205.0}
-        if self.scenario == "purge":
+        if self.scenario == "slots":
+            for slot in range(1, 5):
+                self.assertEqual(m.render("SET_EXTRUDER_SLOT", SLOT=slot),
+                                 [f"_SET_EXTRUDER_SLOT SLOT={slot}"])
+            self.assertEqual(m.render("SET_EXTRUDER_SLOT"), ["_SET_EXTRUDER_SLOT SLOT=0"])
+            for channel in range(4):
+                self.assertEqual(m.render("CHANGE_FILAMENT", CHANNEL=channel),
+                                 [f'RESPOND PREFIX="info" MSG="T{channel}"'])
+        elif self.scenario == "purge":
             self.check_purge(m)
         elif self.scenario == "manual":
             self.check_manual(m)
