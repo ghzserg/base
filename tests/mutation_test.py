@@ -23,6 +23,7 @@ from motion_state_test import MOTION_MUTATIONS, MotionStateTest
 from ifs_lifecycle_test import IFS_LIFECYCLE_MUTATIONS, IfsLifecycleTest
 from c5_sd_lifecycle_test import C5_SD_MUTATIONS, C5SdLifecycleTest
 from filament_menu_test import FILAMENT_MENU_MUTATIONS, FilamentMenuTest
+from ad5x_homing_test import AD5X_HOMING_MUTATIONS, Ad5xHomingTest
 
 
 SD_MUTATION = Mutation("sd_ifs_offset", "z_ad5x / cc041fd", "sd_ifs", "AD5X", False,
@@ -62,7 +63,7 @@ C5_FAN_MUTATION = Mutation("c5_fan_queue_no_coalesce", "zmod_klipper_c5 / PWM",
 MUTATIONS = (MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION)
              + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS + SD_CONTROL_MUTATIONS
              + C5_SD_MUTATIONS + AFC_MUTATIONS + MD5_FILE_MUTATIONS + FILE_MUTATIONS
-             + FILAMENT_MENU_MUTATIONS)
+             + FILAMENT_MENU_MUTATIONS + AD5X_HOMING_MUTATIONS)
 
 
 class MutationMechanismTest(unittest.TestCase):
@@ -119,6 +120,8 @@ def evaluate(context, spec, mutation=None):
                                 dict(C5SdLifecycleTest.SCENARIOS)[spec.check])
     elif spec in FILAMENT_MENU_MUTATIONS:
         case = FilamentMenuTest(context, profile, "en", spec.screen, False, spec.check)
+    elif spec in AD5X_HOMING_MUTATIONS:
+        case = Ad5xHomingTest(context, profile, "en", spec.screen, False, spec.check)
     elif spec in AFC_MUTATIONS:
         case = ModuleAfcTest(context, profile, "en", spec.screen, False)
     elif spec in FILE_MUTATIONS:
@@ -138,7 +141,7 @@ def evaluate(context, spec, mutation=None):
         if (spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION)
                 or spec in MOTION_MUTATIONS or spec in IFS_LIFECYCLE_MUTATIONS
                 or spec in SD_CONTROL_MUTATIONS or spec in C5_SD_MUTATIONS
-                or spec in FILAMENT_MENU_MUTATIONS):
+                or spec in FILAMENT_MENU_MUTATIONS or spec in AD5X_HOMING_MUTATIONS):
             case.runTest(mutation)
         else:
             case.run_contract(spec.check, mutation)

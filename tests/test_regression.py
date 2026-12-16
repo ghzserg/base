@@ -40,6 +40,7 @@ from motion_state_test import MotionStateTest
 from toolchange_state_test import ToolchangeStateTest
 from ifs_lifecycle_test import IfsLifecycleTest
 from ad5x_specialized_test import Ad5xSpecializedTest
+from ad5x_homing_test import Ad5xHomingTest
 from c5_specialized_test import C5SpecializedTest
 from filament_menu_test import FilamentMenuTest
 from tenz_test import TenzTest
@@ -84,6 +85,7 @@ GROUPS = (
     ("toolchange_state", ToolchangeStateTest),
     ("ifs_lifecycle", IfsLifecycleTest),
     ("ad5x_specialized", Ad5xSpecializedTest),
+    ("ad5x_homing", Ad5xHomingTest),
     ("c5_specialized", C5SpecializedTest),
     ("filament_menu", FilamentMenuTest),
     ("tenz", TenzTest),
