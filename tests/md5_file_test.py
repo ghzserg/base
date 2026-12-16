@@ -211,7 +211,7 @@ class Md5FileTest(MatrixCase):
                 command = f'CHECK_MD5 FILENAME="{name}" DELETE=True\nTEST_MD_MARK'
                 boundaries = {"TEST_MD_MARK", "CANCEL_PRINT"}
                 if reject:
-                    with self.expect_command_error(m.error, "MD5 mismatch", "CHECK_MD5"):
+                    with self.assertRaisesRegex(m.error, r"^File .* MD5 mismatch\\. File deleted\.$"):
                         host.execute(command, boundaries=boundaries)
                 else:
                     host.execute(command, boundaries=boundaries)
