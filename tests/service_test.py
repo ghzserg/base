@@ -182,3 +182,14 @@ class ServiceTest(MatrixCase):
             "SAVE_VARIABLE VARIABLE=skip_plugins VALUE=0",
             "SAVE_VARIABLE VARIABLE=skip_recommend VALUE=0",
             "REBOOT"])
+
+        # Звуковые команды AD5M: частота и длительность в секундах.
+        if m.config.has_section("gcode_macro M300"):
+            self.assertEqual(m.render("M300"),
+                             ['RUN_SHELL_COMMAND CMD=audio_freq PARAMS="freq -f 1000 -d 0.1"'])
+            self.assertEqual(m.render("M300", S=440, P=250),
+                             ['RUN_SHELL_COMMAND CMD=audio_freq PARAMS="freq -f 440 -d 0.25"'])
+            self.assertEqual(m.render("M356"), [
+                "M300 S1318 P50", "M300 S1244 P50", "M300 S1318 P50",
+                "M300 S1244 P50", "M300 S1318 P50", "M300 S987 P50",
+                "M300 S1174 P50", "M300 S1046 P50", "M300 S880 P100"])
