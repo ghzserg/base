@@ -49,6 +49,18 @@ MD5_FILE_MUTATIONS = (
              "plane_fallback", "AD5M-switch", False, "zmod.py",
              "if self.printer.lookup_object('gcode_macro _G17', None) is not None:",
              "if False:", "md5.file.plane_fallback"),
+    Mutation("md5_no_started_message", "консоль / начало проверки",
+             "valid", "AD5M-switch", False, "zmod.py",
+             'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n                for line',
+             "pass\n                for line", "md5.file.valid"),
+    Mutation("md5_verified_hidden", "консоль / префикс успешной проверки",
+             "valid", "AD5X", False, "zmod.py",
+             'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n            if unsupported:',
+             'gcmd.respond_info(message.replace("{filename}", filename))\n            if unsupported:', "md5.file.valid"),
+    Mutation("md5_cached_silent", "консоль / повторное использование результата",
+             "cached_same_file", "C5-Pro", False, "zmod.py",
+             'gcmd.respond_raw("info " + message.replace("{filename}", filename))\n                    return',
+             "pass\n                    return", "md5.file.cached_same_file"),
     Mutation("md5_fd_leak", "ошибочный путь / утечка дескриптора",
              "directory", "AD5M-switch", False, "zmod.py",
              "with open(filename, 'rb', opener=lambda path, flags:\n                      os.open(path, flags | os.O_NONBLOCK)) as source:",
@@ -95,6 +107,8 @@ class Md5FileTest(MatrixCase):
         "relative_path": (False, True, False),
         "cached_other_file": (True, True, False),
         "cached_changed_file": (True, True, False),
+        "cached_same_file": (False, True, False),
+        "cached_missing_md5": (False, True, False),
         "fifo": (True, True, False),
         "directory": (True, True, False),
         "long_md5": (True, True, False),
@@ -179,8 +193,10 @@ class Md5FileTest(MatrixCase):
         expected = self.CASES[check]
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
             work = Path(path)
-            cached = check in ("cached_other_file", "cached_changed_file")
-            filename_case = ("corrupt_keep" if cached else "corrupt_delete"
+            cached = check.startswith("cached_")
+            reuse = check in ("cached_same_file", "cached_missing_md5")
+            filename_case = ("missing_md5" if check == "cached_missing_md5" else "valid" if reuse
+                             else "corrupt_keep" if cached else "corrupt_delete"
                              if check == "replaced_during_scan" else check)
             name = self.make_file(work, filename_case)
             before = name.read_bytes() if name.is_file() else None
@@ -201,7 +217,7 @@ class Md5FileTest(MatrixCase):
             module.gcode = SimpleNamespace(gcode_handlers=supported,
                                            run_script_from_command=calls.append)
             module.lang = "en"
-            module.md5_messages = dict.fromkeys(("missing", "verified", "mismatch", "deleted", "failed", "unsupported"), "")
+            module.md5_messages = dict.fromkeys(("started", "cached", "missing", "verified", "mismatch", "deleted", "failed", "unsupported"), "")
             module.sdcard_dirname = str(work)
             module._md5_checked = None
             # Время действительно проходит, в том числе внутри длинной строки.
@@ -227,7 +243,9 @@ class Md5FileTest(MatrixCase):
             gcmd = SimpleNamespace(get=params.get, respond_raw=messages.append,
                                    respond_info=messages.append, error=CommandError)
             if cached:
-                if check == "cached_changed_file":
+                if reuse:
+                    valid = name
+                elif check == "cached_changed_file":
                     # Предварительно проверяем этот же путь с правильным MD5.
                     valid = self.make_file(work, "valid")
                 else:
@@ -245,6 +263,7 @@ class Md5FileTest(MatrixCase):
                 module.virtual_sdcard = SimpleNamespace(file_path=lambda: str(name))
                 calls.clear()
                 messages.clear()
+                pauses.clear()
             rejected = False
             logged = check in ("missing_name", "missing_file", "fifo", "directory", "long_md5",
                                "replaced_during_scan")
@@ -274,6 +293,21 @@ class Md5FileTest(MatrixCase):
                       any("has no MD5 checksum" in msg for msg in messages))
             if actual != wanted:
                 raise ContractViolation("md5.file." + check, f"{actual} вместо {wanted}")
+            # Проверяем именно видимые в консоли сообщения, их порядок и
+            # отсутствие ложного «MD5 совпала» после предупреждения/ошибки.
+            if reuse:
+                info = [f"info MD5 check already completed for {name}. No repeated check needed."]
+            elif check in ("missing_name", "missing_file", "fifo", "directory", "3mf", "unzip"):
+                info = []
+            else:
+                info = [f"info Started MD5 check {name}"]
+                if not reject and not expected[2]:
+                    info.append(f"info File {name} verified successfully. MD5 checksum matches.")
+            actual_info = [msg for msg in messages if not msg.startswith("!! ")]
+            if actual_info != info:
+                raise ContractViolation("md5.file." + check, f"{actual_info} вместо {info}")
+            if reuse and pauses:
+                raise ContractViolation("md5.file." + check, "Повторная проверка прочитала файл")
             if name.is_file():
                 self.assertEqual(name.read_bytes(), b"new upload" if check == "replaced_during_scan" else before)
             if len(os.listdir("/proc/self/fd")) != descriptors:
@@ -350,7 +384,8 @@ class Md5FileTest(MatrixCase):
 
             boundaries = {"TEST_MD_MARK", "CANCEL_PRINT"}
 
-            def execute(name, reject=False, delete=True, explicit=False):
+            def execute(name, reject=False, delete=True, explicit=False, reused=False):
+                responses.clear()
                 command = f'CHECK_MD5 DELETE={delete}'
                 if explicit:
                     command += f' FILENAME="{name}"'
@@ -375,6 +410,12 @@ class Md5FileTest(MatrixCase):
                             host.execute(command, boundaries=boundaries)
                     finally:
                         sd.current_file = None
+                started = "info " + m.config.get("zmod", "md5_started").replace("{filename}", str(name))
+                verified = "info " + m.config.get("zmod", "md5_verified").replace("{filename}", str(name))
+                cached_msg = "info " + m.config.get("zmod", "md5_cached").replace("{filename}", str(name))
+                expected_info = [cached_msg] if reused else [started] if reject else [started, verified]
+                self.assertEqual([msg for msg in responses if msg in (started, verified, cached_msg)],
+                                 expected_info, responses)
                 self.assertEqual(save.allVariables["check_md5"], int(not reject))
                 self.assertEqual(save.allVariables["other"], 42)
                 self.assertEqual(name.exists(), not (reject and delete))
@@ -388,7 +429,7 @@ class Md5FileTest(MatrixCase):
                 execute(first, explicit=True)
                 self.assertGreater(throttle.call_count, 0)
                 throttle.reset_mock()
-                execute(first)
+                execute(first, reused=True)
                 self.assertEqual(throttle.call_count, 0)
                 execute(first)
                 self.assertGreater(throttle.call_count, 0)

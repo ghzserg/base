@@ -36,7 +36,7 @@ class TranslationTest(MatrixCase):
             config = reader.build_fileconfig(target.read_text(), str(target))
             self.assertEqual(config.sections(), original.sections(), str(target))
             if path.name == "base.cfg":
-                for key in ("missing", "verified", "mismatch", "deleted", "failed", "unsupported"):
+                for key in ("started", "cached", "missing", "verified", "mismatch", "deleted", "failed", "unsupported"):
                     option = "md5_" + key
                     before = original.get("zmod", option, raw=True)
                     after = config.get("zmod", option, raw=True)
