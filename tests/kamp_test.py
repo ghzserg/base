@@ -9,6 +9,10 @@ class KampTest(MatrixCase):
         # KAMP берётся из ветки конкретного принтера. Геометрия синтетическая,
         # размытие отключено, чтобы проверки не зависели от случайных чисел.
         kamp = p["gcode_macro _KAMP_Settings"]
+        # Вызов контейнера настроек не должен менять границы или запускать движение.
+        before = dict(kamp)
+        self.assertEqual(m.render("_KAMP_Settings"), [])
+        self.assertEqual(p["gcode_macro _KAMP_Settings"], before)
         limits = p["configfile"]["settings"]["bed_mesh"]
         x, y = limits["mesh_min"]
         kamp.update(fast=True, fast_x_start=x + 20, fast_y_start=y + 20,
@@ -71,3 +75,18 @@ class KampTest(MatrixCase):
         self.assertTrue(any(c.startswith(f"G1 Y{py + 10.} E20.0 ") for c in purge))
         p["configfile"]["settings"]["extruder"]["max_extrude_cross_section"] = 4.
         self.assertFalse(any(c.startswith(("G0 ", "G1 ")) for c in m.render("_LINE_PURGE")))
+
+        # Резервные линии очистки KAMP: координаты зависят от семейства.
+        ad5m = bool(client["ad5m"])
+        for macro, moves in (
+                ("_CLEAR2", ["G1 X20 E9 F1000", "G1 X-60 E12.5 F1000"] if ad5m
+                 else ["G1 X130 E9 F1000", "G1 X50 E12.5 F1000"]),
+                ("_CLEAR3", ["G1 X20 E9 F1000", "G1 X-60 E12.5 F1000"] if ad5m
+                 else ["G1 X130 E9 F1000", "G1 X50 E12.5 F1000"]),
+                ("_CLEAR4", ["G1 Y-39 E9 F1000", "G1 Y-99 E12.5 F1000"] if ad5m
+                 else ["G1 Y71 E9 F1000", "G1 Y11 E12.5 F1000"])):
+            commands = m.render(macro)
+            self.assertLess(commands.index("G90"), commands.index(moves[0]))
+            self.assertLess(commands.index("M83"), commands.index(moves[0]))
+            self.assertLess(commands.index(moves[0]), commands.index(moves[1]))
+            self.assertEqual(commands[-1], "G92 E0")

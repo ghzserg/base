@@ -182,3 +182,59 @@ class ServiceTest(MatrixCase):
             "SAVE_VARIABLE VARIABLE=skip_plugins VALUE=0",
             "SAVE_VARIABLE VARIABLE=skip_recommend VALUE=0",
             "REBOOT"])
+
+        # Звуковые команды AD5M: частота и длительность в секундах.
+        if m.config.has_section("gcode_macro M300"):
+            self.assertEqual(m.render("M300"),
+                             ['RUN_SHELL_COMMAND CMD=audio_freq PARAMS="freq -f 1000 -d 0.1"'])
+            self.assertEqual(m.render("M300", S=440, P=250),
+                             ['RUN_SHELL_COMMAND CMD=audio_freq PARAMS="freq -f 440 -d 0.25"'])
+            self.assertEqual(m.render("M356"), [
+                "M300 S1318 P50", "M300 S1244 P50", "M300 S1318 P50",
+                "M300 S1244 P50", "M300 S1318 P50", "M300 S987 P50",
+                "M300 S1174 P50", "M300 S1046 P50", "M300 S880 P100"])
+
+        # Служебный вызов клиентских переменных не меняет состояние печати.
+        self.assertEqual(m.render("_CLIENT_VARIABLE"), ["M105"])
+        self.assertEqual(sum(bool(client[k]) for k in ("ad5m", "ad5x", "c5pro")), 1)
+        self.assertLess(client["min_x"], client["max_x"])
+        self.assertLess(client["min_y"], client["max_y"])
+        self.assertTrue(client["min_x"] <= client["custom_park_x"] <= client["max_x"])
+
+        # Менеджер плагинов получает модель и имя выбранного плагина.
+        for macro, action, params, suffix in (
+                ("PLUGINS", "menu", {}, ""),
+                ("_PLUGIN_TOGGLE", "toggle", {"NAME": "test_plugin"}, " test_plugin"),
+                ("_PLUGIN_UPD", "updates", {"NAME": "test_plugin"}, " test_plugin"),
+                ("_PLUGINS_APPLY", "apply", {}, "")):
+            self.assertEqual(m.render(macro, **params), [
+                f'RUN_SHELL_COMMAND CMD=chroot PARAMS="python3 /usr/data/zmod/zmod/.shell/plugman/plugman.py {action} {client["model"]}{suffix}"'])
+
+        # Расширение eMMC: только отдельные этапы, вне печати и паузы.
+        if m.config.has_section("gcode_macro EXPAND_EMMC"):
+            p = m.printer
+            p["print_stats"]["state"] = "standby"
+            p["pause_resume"]["is_paused"] = False
+            p.setdefault("idle_timeout", {})["state"] = "Idle"
+            p["configfile"]["settings"].setdefault("zmod", {})["language"] = self.lang
+            for params, suffix in (({}, ""), ({"EXPAND_GPT": 1}, ' PARAMS="--expand-gpt"'),
+                                   ({"EXPAND_EXT4": 1}, ' PARAMS="--expand-ext4"')):
+                self.assertEqual(m.render("EXPAND_EMMC", **params),
+                                 ["RUN_SHELL_COMMAND CMD=expand_emmc" + suffix])
+            ru = self.lang == "ru"
+            reason = ("Выполняйте этапы отдельно: EXPAND_EMMC, EXPAND_EMMC EXPAND_GPT=1, EXPAND_EMMC EXPAND_EXT4=1"
+                      if ru else "Run stages separately: EXPAND_EMMC, EXPAND_EMMC EXPAND_GPT=1, EXPAND_EMMC EXPAND_EXT4=1")
+            for params in ({"CONFIRM": 1}, {"EXPAND_GPT": 2}, {"EXPAND_EXT4": -1},
+                           {"EXPAND_GPT": 1, "EXPAND_EXT4": 1}):
+                with self.expect_command_error(m.error, reason, "EXPAND_EMMC"):
+                    m.render("EXPAND_EMMC", **params)
+            reason = ("Расширение eMMC запрещено во время печати и паузы" if ru
+                      else "eMMC expansion is blocked during printing and pause")
+            for state, paused, idle in (("printing", False, "Idle"), ("paused", False, "Idle"),
+                                        ("standby", True, "Idle"), ("standby", False, "Printing")):
+                p["print_stats"]["state"] = state
+                p["pause_resume"]["is_paused"] = paused
+                p["idle_timeout"]["state"] = idle
+                for params in ({}, {"EXPAND_GPT": 1}, {"EXPAND_EXT4": 1}):
+                    with self.expect_command_error(m.error, reason, "EXPAND_EMMC"):
+                        m.render("EXPAND_EMMC", **params)
