@@ -29,6 +29,8 @@ class Md5Test(MatrixCase):
                   else "MD5 check failed. Print canceled.")
         if reject:
             with self.expect_command_error(m.error, reason, "_FINAL_STOP_MD5"):
+                m.render("_FINAL_STOP_MD5")
+            with self.expect_command_error(m.error, reason, "_FINAL_STOP_MD5"):
                 m.host.execute('_FINAL_CHECK_MD5 FILENAME=test.gcode\n_CHECK_MD5',
                                external={"RESPOND", "G4"}, boundaries={"CANCEL_PRINT"})
             self.assertEqual(m.host.trace[-1][1], "_FINAL_STOP_MD5")
