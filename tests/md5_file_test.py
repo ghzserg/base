@@ -153,8 +153,8 @@ class Md5FileTest(MatrixCase):
                                             ("valid", 5, "False")):
                 name = self.make_file(work, check)
                 calls.clear()
-                command = f'CHECK_MD5 FILENAME="{name}" DELETE={delete}\nMD5_TEST_MARK'
-                boundaries = {"RESPOND", "G4", "MD5_TEST_MARK", "CANCEL_PRINT"}
+                command = f'CHECK_MD5 FILENAME="{name}" DELETE={delete}\nTEST_MD_MARK'
+                boundaries = {"RESPOND", "G4", "TEST_MD_MARK", "CANCEL_PRINT"}
                 if expected == 6:
                     with self.expect_command_error(m.error, reason, "_FINAL_STOP_MD5"):
                         host.execute(command, boundaries=boundaries)
@@ -166,5 +166,5 @@ class Md5FileTest(MatrixCase):
                 self.assertEqual(name.exists(), expected != 6)
                 commands = [entry[1] for entry in host.trace]
                 self.assertEqual(commands.count("CANCEL_PRINT"), int(expected == 6))
-                self.assertEqual("MD5_TEST_MARK" in commands, expected != 6)
+                self.assertEqual("TEST_MD_MARK" in commands, expected != 6)
                 self.assertNotIn("G4", commands)
