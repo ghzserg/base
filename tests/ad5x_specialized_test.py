@@ -5,10 +5,10 @@ from harness import MatrixCase
 
 
 class Ad5xSpecializedTest(MatrixCase):
-    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}))
+    SCENARIOS = (("purge", {}), ("manual", {}), ("sensors", {}), ("slots", {}), ("clean_board", {}), ("cleaning", {}))
 
     def runTest(self):
-        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board")):
+        if self.profile.repo != "z_ad5x" or (self.screen and self.scenario not in ("slots", "clean_board", "cleaning")):
             self.skipTest("Управление IFS средствами Z-Mod на AD5X без родного экрана")
         m = self.macros()
         p = m.printer
@@ -28,6 +28,8 @@ class Ad5xSpecializedTest(MatrixCase):
                              [["G1", axis] for axis in
                               ("X90", "X130", "Y-5", "X90", "Y-3",
                                "X130", "Y-5", "X90", "Y-3", "X110")])
+        elif self.scenario == "cleaning":
+            self.check_cleaning(m)
         elif self.scenario == "slots":
             for slot in range(1, 5):
                 self.assertEqual(m.render("SET_EXTRUDER_SLOT", SLOT=slot),
@@ -186,3 +188,27 @@ class Ad5xSpecializedTest(MatrixCase):
         self.assertTrue(empty[0].startswith("RESPOND TYPE=error "))
         self.assertTrue(all("T2" not in c for c in empty))
         self.assertTrue(empty[-1].startswith("_NOTIFY ") and "TYPE=filament" in empty[-1])
+
+    def check_cleaning(self, m):
+        self.assertEqual(m.render("_GOTO_TRASH", SPEED=12000),
+                         ["_PREPARE_GOTO_TRASH_OR_WIPE SPEED=12000",
+                          "_GOTO_TRASH_STANDARD SPEED=12000"])
+        self.assertEqual(m.render("_PRINT_CLEAR_NOZZLE")[1:], [
+            "G1 Z20 F600", "_GOTO_TRASH", "M106 S255",
+            "G92 E0", "G1 E20 F400", "G92 E0", "G1 E-3 F1000", "M400",
+            "G92 E0", "_CLEAR_REZINA CLEAR_NOZ=1", "_GOTO_TRASH",
+            "_CLEAR_REZINA", "M106 S0", "M400"])
+        client = m.printer["gcode_macro _CLIENT_VARIABLE"]
+        normal = m.render("_CLEAR_REZINA")
+        extra = m.render("_CLEAR_REZINA", CLEAR_NOZ=1)
+        self.assertEqual(normal[0], "SET_VELOCITY_LIMIT VELOCITY=600 ACCEL=20000")
+        self.assertIn("_PREPARE_GOTO_TRASH_OR_WIPE", normal)
+        self.assertIn("G1 E-2 F350", normal)
+        self.assertEqual(normal[-1], "M400")
+        self.assertEqual(extra[:4], normal[:4])
+        self.assertEqual(extra[10:], normal[4:])
+        self.assertEqual([c.split(";")[0].strip() for c in extra[4:10]],
+                         [f"G1 Y{client['custom_park_y']-20} F5000",
+                          f"G1 Y{client['custom_park_y']} F5000"] * 3)
+        self.assertEqual(m.render("_MOVE_TO_CUT_PREPARE_POSITION", MOVE_SPEED=12000),
+                         ["G90", f"G1 Y{client['min_y']} F12000", "G1 X20 F12000"])
