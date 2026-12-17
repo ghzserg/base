@@ -816,7 +816,7 @@ class ExecutionTest(MatrixCase):
                 self.assertEqual(stats.state, "complete")
                 self.assertIsNone(sd.current_file)
                 self.assertFalse(mutex.test())
-                if self.profile.repo == "z_ff5m":
+                if self.profile.repo in ("z_ff5m", "z_ad5x"):
                     self.check_cancel_request(host, dispatch, mod, sd, stats, pause, reactor,
                                               mutex, file, marks, calls, heaters, module,
                                               directory, wait_for)
@@ -976,6 +976,64 @@ class ExecutionTest(MatrixCase):
         self.assertEqual(marks, [11, 15])
         self.assertEqual(stats.state, "complete")
         self.assertIsNone(sd.current_file)
+
+        if self.profile.repo == "z_ad5x":
+            # Реальный перехват T-команды и макрос смены; вместо физической
+            # операции IFS ждём нагрев. Отдельно проверяем ожидание ответа IFS.
+            def request_ifs(eventtime):
+                self.assertTrue(sd.change_filament)
+                self.assertFalse(mutex.test())
+                dispatch.run_script("CANCEL")
+                self.assertEqual(set(heaters.values()), {0.})
+
+            for command, handler, warnings in (
+                    ("M400", heat, 1),
+                    ("_CHANGE_FILAMENT", heat, 2),
+                    ("_CHANGE_FILAMENT", lambda gcmd: reactor.register_callback(
+                        request_ifs), 0)):
+                marks.clear()
+                heaters.update(heater_bed=60., extruder=210., chamber_heater=45.)
+                file.write_text("SD_TEST_MARK ID=21\nT1\nSD_TEST_MARK ID=22\n")
+                original = dispatch.ready_gcode_handlers[command]
+
+                def during_change(gcmd):
+                    if sd.is_active() and sd.cmd_from_sd and sd.current_file is not None:
+                        handler(gcmd)
+                    else:
+                        original(gcmd)
+
+                with patch.dict(dispatch.ready_gcode_handlers, {command: during_change}), \
+                        patch.object(sd, "do_cancel", wraps=sd.do_cancel) as stop, \
+                        patch.object(stats, "note_cancel", wraps=stats.note_cancel) as note, \
+                        patch.object(sd.on_error_gcode, "render",
+                                     wraps=sd.on_error_gcode.render) as on_error:
+                    with self.assertLogs(level=logging.WARNING) if warnings else \
+                            self.assertNoLogs(level=logging.WARNING) as log:
+                        dispatch.run_script("M23 cancel.gcode\nSDCARD_SET_CHANNEL CHANNEL=0\n"
+                                            "SDCARD_ENABLE_FFM ENABLE=1\nM24")
+                        wait_for(lambda: not sd.is_active() and not mutex.test()
+                                 and not dispatch.cancel_requested)
+                    if warnings:
+                        self.assertEqual([r.getMessage() for r in log.records], [reason] * warnings)
+                    stop.assert_called_once()
+                    note.assert_called_once()
+                    on_error.assert_not_called()
+                self.assertEqual(marks, [21])
+                self.assertEqual(stats.state, "cancelled")
+                self.assertIsNone(sd.current_file)
+                self.assertEqual(sd.file_position, 0)
+                self.assertEqual(sd.load_channel, 0)
+                self.assertFalse(sd.change_filament)
+                self.assertFalse(sd.cmd_from_sd)
+                self.assertFalse(pause.is_paused)
+                self.assertEqual(set(heaters.values()), {0.})
+
+            file.write_text("SD_TEST_MARK ID=23\n")
+            dispatch.run_script("M23 cancel.gcode\nM24")
+            wait_for(lambda: not sd.is_active())
+            self.assertEqual(marks, [21, 23])
+            self.assertEqual(stats.state, "complete")
+            self.assertIsNone(sd.current_file)
 
     def check_afc(self, m, cfg, mod_dir, mapping):
         host = m.host
