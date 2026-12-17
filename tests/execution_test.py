@@ -816,12 +816,13 @@ class ExecutionTest(MatrixCase):
                 self.assertEqual(stats.state, "complete")
                 self.assertIsNone(sd.current_file)
                 self.assertFalse(mutex.test())
-                if self.profile.repo in ("z_ff5m", "z_ad5x"):
+                if self.profile.repo in ("z_ff5m", "z_ad5x", "z_c5pro"):
                     self.check_cancel_request(host, dispatch, mod, sd, stats, pause, reactor,
                                               mutex, file, marks, calls, heaters, module,
                                               directory, wait_for)
-                    self.check_cancel_mesh(host, dispatch, reactor, mutex, marks,
-                                           directory, wait_for)
+                    if self.profile.repo != "z_c5pro":
+                        self.check_cancel_mesh(host, dispatch, reactor, mutex, marks,
+                                               directory, wait_for)
                 finished.append(True)
             finally:
                 reactor.end()
@@ -849,8 +850,13 @@ class ExecutionTest(MatrixCase):
         heater_module = load_module(directory, "extras/heaters.py")
         actual = heater_module.PrinterHeaters.__new__(heater_module.PrinterHeaters)
         actual.printer = host
+        actual.reactor = reactor
+        actual.active_heating_extruders = []
+        actual.pending_extruders = []
+        actual.max_heating_extruders = 1
         actual.heaters = {
             name: SimpleNamespace(
+                get_name=lambda name=name: name,
                 check_busy=lambda eventtime, name=name: heaters[name] != 0.,
                 get_temp=lambda eventtime: (25., 210.),
                 set_temp=lambda target, name=name: heaters.__setitem__(name, target))
@@ -995,6 +1001,27 @@ class ExecutionTest(MatrixCase):
         self.assertEqual(sd.file_size, 0)
         self.assertIsNone(sd.current_file)
         self.assertFalse(sd.cmd_from_sd)
+
+        if self.profile.repo == "z_c5pro":
+            # Очередь нагрева очищается до освобождения mutex.
+            heaters["extruder1"] = 0.
+            actual.heaters["extruder1"] = SimpleNamespace(
+                get_name=lambda: "extruder1",
+                set_temp=lambda target: heaters.__setitem__("extruder1", target),
+                check_busy=lambda eventtime: heaters["extruder1"] != 0.)
+            toolhead.register_lookahead_callback = lambda callback: None
+            def queued_heat(gcmd):
+                heaters["extruder"] = 210.
+                actual.active_heating_extruders = ["extruder"]
+                reactor.register_callback(request)
+                actual.set_temperature(actual.heaters["extruder1"], 210., wait=True)
+            dispatch.register_command("CANCEL_TEST_QUEUE", queued_heat)
+            with self.expect_command_error(host.command_error, reason):
+                dispatch.run_script("CANCEL_TEST_QUEUE")
+            wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
+            self.assertEqual(actual.active_heating_extruders, [])
+            self.assertEqual(actual.pending_extruders, [])
+            self.assertEqual(set(heaters.values()), {0.})
 
         if self.profile.repo == "z_ad5x":
             # Реальный перехват T-команды и макрос смены; вместо физической
