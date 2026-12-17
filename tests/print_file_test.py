@@ -1,4 +1,5 @@
 """Реальные файлы G-code и 3MF: сканирование, выбор платы и контроль целостности."""
+from contextlib import nullcontext
 import hashlib
 import importlib
 import sys
@@ -16,6 +17,22 @@ from printer_boot import PrinterClock
 
 
 FILE_MUTATIONS = (
+    Mutation("file_3mf_stale_mark", "следующий выбор VirtualSD", "metascan",
+             "AD5X", False, "zmod.py",
+             'if self.printer.lookup_object("save_variables").allVariables.get("check_md5") == 2:',
+             "if False:", "file.metascan"),
+    Mutation("file_3mf_no_mark", "первичный запуск 3MF", "metascan",
+             "AD5X", False, "zmod.py",
+             '                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=2")',
+             "                    pass", "file.metascan"),
+    Mutation("file_3mf_mark_before_sd", "порядок запуска VirtualSD", "metascan",
+             "C5-Pro", False, "zmod.py",
+             '                    self.gcode.run_script_from_command(script)\n                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=2")',
+             '                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=2")\n                    self.gcode.run_script_from_command(script)', "file.metascan"),
+    Mutation("file_3mf_no_clear", "устаревший check_md5", "metascan",
+             "AD5M-switch", False, "zmod.py",
+             '                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")\n                    self.gcode.run_script_from_command(script)',
+             '                    self.gcode.run_script_from_command(script)', "file.metascan"),
     Mutation("file_ignore_header", "искусственная / FAST KAMP", "header",
              "AD5X", False, "zmod.py",
              "if self._set_kamp_from_header(f.buffer):", "if False:", "file.header"),
@@ -36,7 +53,7 @@ FILE_MUTATIONS = (
 
 class PrintFileTest(MatrixCase):
     def runTest(self):
-        for check in ("header", "scan", "archive", "corrupt", "colors"):
+        for check in ("header", "scan", "archive", "corrupt", "colors", "metascan"):
             self.run_contract(check)
 
     def run_contract(self, check, mutation=None):
@@ -76,6 +93,60 @@ class PrintFileTest(MatrixCase):
             def bounds(x0, y0, x1, y1, origin):
                 return (f"_SET_FAST_KAMP X_START={x0:.4f} Y_START={y0:.4f} "
                         f"X_END={x1:.4f} Y_END={y1:.4f} FROM={origin}")
+
+            if check == "metascan":
+                save = SimpleNamespace(allVariables={"check_md5": 1})
+                mod.printer = SimpleNamespace(command_error=ValueError,
+                                              lookup_object=lambda name: save)
+                mod._check_print_idle = lambda: None
+                callbacks = []
+                messages = []
+                mod.reactor = SimpleNamespace(register_async_callback=callbacks.append)
+                mod.gcode.get_mutex = nullcontext
+                mod.gcode.respond_raw = mod.gcode.respond_info = messages.append
+                script = 'SDCARD_PRINT_FILE FILENAME="3mf_print/model.gcode"'
+
+                for failure in (None, "reset", "start", "mark"):
+                    calls.clear()
+                    messages.clear()
+                    save.allVariables["check_md5"] = 1
+
+                    def run(command):
+                        calls.append(command)
+                        if command == script:
+                            require(save.allVariables["check_md5"], 0)
+                            if failure == "start":
+                                raise ValueError("start")
+                            return
+                        value = int(command.rsplit("=", 1)[1])
+                        if failure == ("reset" if value == 0 else "mark"):
+                            raise ValueError(failure)
+                        save.allVariables["check_md5"] = value
+
+                    mod.gcode.run_script_from_command = run
+                    with patch.object(module, "urlopen", return_value=nullcontext()), \
+                            patch.object(module.threading, "Thread",
+                                         side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+                        mod.update_metadata_async("3mf_print/model.gcode", script)
+                    require(calls, [])
+                    callbacks.pop()(0)
+                    expected = ["SAVE_VARIABLE VARIABLE=check_md5 VALUE=0"]
+                    if failure != "reset":
+                        expected.append(script)
+                    if failure not in ("reset", "start"):
+                        expected.append("SAVE_VARIABLE VARIABLE=check_md5 VALUE=2")
+                    require(calls, expected)
+                    require(save.allVariables["check_md5"], 2 if failure is None else 1 if failure == "reset" else 0)
+                    require(mod._metascan_pending, None)
+                    if failure is not None:
+                        require(any(failure in msg for msg in messages), True)
+                # VirtualSD сбрасывает только отметку предыдущей распаковки,
+                # обычная предварительная проверка ещё относится к новому файлу.
+                for flag in (0, 1, 2):
+                    save.allVariables["check_md5"] = flag
+                    mod._reset_md5()
+                    require(save.allVariables["check_md5"], 0 if flag == 2 else flag)
+                return
 
             if check in ("header", "scan"):
                 name = "model.gcode"

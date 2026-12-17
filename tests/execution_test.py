@@ -232,7 +232,8 @@ class ExecutionTest(MatrixCase):
             self.assertIn("CHECK_MD5", dispatch.ready_gcode_handlers)
             self.assertEqual(save.allVariables["force_md5"], 1)
             first = variables_file.with_name("md5-first.gcode")
-            second = variables_file.with_name("md5-second.gcode")
+            second = variables_file.parent / "3mf_print/md5-second.gcode"
+            second.parent.mkdir(exist_ok=True)
             valid = b"CHECK_MD5 DELETE=True\nSD_TEST_MARK ID=1\n"
             first.write_bytes(valid + b"; MD5: " + hashlib.md5(valid).hexdigest().encode() + b"\n")
             dispatch.run_script(f'CHECK_MD5 FILENAME="{first}" DELETE=True')
@@ -256,7 +257,8 @@ class ExecutionTest(MatrixCase):
             calls.clear()
             reason = cfg.get("zmod", "md5_deleted").replace("{filename}", str(second))
             with self.assertLogs(level=logging.WARNING) as log:
-                dispatch.run_script("M23 md5-second.gcode\nM24")
+                dispatch.run_script("SAVE_VARIABLE VARIABLE=check_md5 VALUE=2")
+                dispatch.run_script("M23 3mf_print/md5-second.gcode\nM24")
                 clock.advance(clock.now)
             self.assertTrue(all(record.getMessage().rstrip().endswith(reason)
                                 for record in log.records), log.output)
