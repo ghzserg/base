@@ -21,10 +21,10 @@ FILE_MUTATIONS = (
              "AD5X", False, "zmod.py",
              '                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1")',
              "                    pass", "file.metascan"),
-    Mutation("file_3mf_mark_before_sd", "порядок запуска VirtualSD", "metascan",
+    Mutation("file_3mf_mark_after_sd", "порядок запуска VirtualSD", "metascan",
              "C5-Pro", False, "zmod.py",
-             '                    self.gcode.run_script_from_command(script)\n                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1")',
-             '                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1")\n                    self.gcode.run_script_from_command(script)', "file.metascan"),
+             '                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1")\n                    self.gcode.run_script_from_command(script)',
+             '                    self.gcode.run_script_from_command(script)\n                    self.gcode.run_script_from_command("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1")', "file.metascan"),
     Mutation("file_ignore_header", "искусственная / FAST KAMP", "header",
              "AD5X", False, "zmod.py",
              "if self._set_kamp_from_header(f.buffer):", "if False:", "file.header"),
@@ -105,7 +105,7 @@ class PrintFileTest(MatrixCase):
                     def run(command):
                         calls.append(command)
                         if command == script:
-                            require(save.allVariables["check_md5"], 0)
+                            require(save.allVariables["check_md5"], 1)
                             if failure == "start":
                                 raise ValueError("start")
                             return
@@ -121,11 +121,11 @@ class PrintFileTest(MatrixCase):
                         mod.update_metadata_async("3mf_print/model.gcode", script)
                     require(calls, [])
                     callbacks.pop()(0)
-                    expected = [script]
-                    if failure != "start":
-                        expected.append("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1")
+                    expected = ["SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"]
+                    if failure != "mark":
+                        expected.append(script)
                     require(calls, expected)
-                    require(save.allVariables["check_md5"], 1 if failure is None else 0)
+                    require(save.allVariables["check_md5"], 0 if failure == "mark" else 1)
                     require(mod._metascan_pending, None)
                     if failure is not None:
                         require(any(failure in msg for msg in messages), True)
