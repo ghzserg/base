@@ -991,6 +991,10 @@ class ExecutionTest(MatrixCase):
                  and not dispatch.cancel_requested)
         self.assertEqual(marks, [31])
         self.assertEqual(stats.state, "cancelled")
+        self.assertEqual(sd.file_position, 0)
+        self.assertEqual(sd.file_size, 0)
+        self.assertIsNone(sd.current_file)
+        self.assertFalse(sd.cmd_from_sd)
 
         if self.profile.repo == "z_ad5x":
             # Реальный перехват T-команды и макрос смены; вместо физической
