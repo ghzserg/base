@@ -246,7 +246,8 @@ class ExecutionTest(MatrixCase):
                 host.reactor = mod.reactor = sd.reactor = stats.reactor = reactor
                 dispatch.mutex = mutex = reactor.mutex()
                 self.check_cancel_lifecycle(host, dispatch, mod, sd, stats, pause, reactor,
-                                            mutex, variables_file, marks, calls, heaters, zmod_module)
+                                            mutex, variables_file, marks, calls, heaters, zmod_module,
+                                            directory)
             return
         if self.scenario == "md5_lifecycle":
             # Реальные VirtualSD, CHECK_MD5, START_PRINT, SAVE_VARIABLE и
@@ -677,7 +678,7 @@ class ExecutionTest(MatrixCase):
 
 
     def check_cancel_lifecycle(self, host, dispatch, mod, sd, stats, pause, reactor,
-                               mutex, variables_file, marks, calls, heaters, module):
+                               mutex, variables_file, marks, calls, heaters, module, directory):
         reason = "Прервано ожидание"
         errors = []
         host.register_event_handler("gcode:command_error", lambda: errors.append(reason))
@@ -815,6 +816,10 @@ class ExecutionTest(MatrixCase):
                 self.assertEqual(stats.state, "complete")
                 self.assertIsNone(sd.current_file)
                 self.assertFalse(mutex.test())
+                if self.profile.repo == "z_ff5m":
+                    self.check_cancel_request(host, dispatch, mod, sd, stats, pause, reactor,
+                                              mutex, file, marks, calls, heaters, module,
+                                              directory, wait_for)
                 finished.append(True)
             finally:
                 reactor.end()
@@ -828,6 +833,149 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(finished, [True])
         finally:
             reactor.finalize()
+
+    def check_cancel_request(self, host, dispatch, mod, sd, stats, pause, reactor,
+                             mutex, file, marks, calls, heaters, module, directory, wait_for):
+        self.assertIn("CANCEL", dispatch.ready_gcode_handlers)
+        reason = "Operation cancelled"
+        errors = []
+        host.register_event_handler("gcode:command_error", lambda: errors.append(reason))
+        host.is_shutdown = lambda: False
+        toolhead = host.lookup_object("toolhead")
+        toolhead.get_last_move_time = reactor.monotonic
+        host.objects["toolhead"] = toolhead
+        heater_module = load_module(directory, "extras/heaters.py")
+        actual = heater_module.PrinterHeaters.__new__(heater_module.PrinterHeaters)
+        actual.printer = host
+        actual.heaters = {
+            name: SimpleNamespace(
+                check_busy=lambda eventtime: True,
+                get_temp=lambda eventtime: (25., 210.),
+                set_temp=lambda target, name=name: heaters.__setitem__(name, target))
+            for name in heaters
+        }
+        actual._get_temp = lambda eventtime: "T:25 /210"
+        actual.available_heaters = list(heaters)
+        actual.available_sensors = list(heaters)
+        actual.available_monitors = []
+        host.objects["heaters"] = actual
+
+        def request(eventtime):
+            self.assertTrue(mutex.test())
+            dispatch.run_script("CANCEL")
+            self.assertTrue(mutex.test())
+            self.assertIs(dispatch.cancel_requested, True)
+            self.assertEqual(set(heaters.values()), {0.})
+            # Повторный запрос тоже сразу отключает нагрев.
+            heaters["heater_bed"] = 60.
+            dispatch.run_script("cancel")
+            self.assertEqual(set(heaters.values()), {0.})
+
+        def heat(gcmd):
+            reactor.register_callback(request)
+            actual._wait_for_temperature(actual.heaters["extruder"])
+
+        def sensor(gcmd):
+            reactor.register_callback(request)
+            actual.cmd_TEMPERATURE_WAIT(gcmd)
+
+        def nested_heat(gcmd):
+            dispatch.run_script_from_command("CANCEL_TEST_HEAT\nSD_TEST_MARK ID=80")
+
+        dispatch.register_command("CANCEL_TEST_HEAT", heat)
+        dispatch.register_command("CANCEL_TEST_SENSOR", sensor)
+        dispatch.register_command("CANCEL_TEST_HEAT_NESTED", nested_heat)
+        cancel_print = dispatch.ready_gcode_handlers["CANCEL_PRINT"]
+        cancellations = []
+
+        def counted(gcmd):
+            cancellations.append(True)
+            # Первый CANCEL_PRINT уже получил mutex, но файл ещё открыт.
+            self.assertTrue(mutex.test())
+            self.assertFalse(sd.is_active())
+            self.assertIsNotNone(sd.current_file)
+            self.assertIs(dispatch.cancel_requested, False)
+            if len(cancellations) == 1:
+                heaters["extruder"] = 210.
+                dispatch.run_script("CANCEL")
+                self.assertIs(dispatch.cancel_requested, True)
+                self.assertEqual(set(heaters.values()), {0.})
+            cancel_print(gcmd)
+
+        marks.clear()
+        heaters.update(heater_bed=60., extruder=210., chamber_heater=45.)
+        file.write_text("SD_TEST_MARK ID=11\nCANCEL_TEST_HEAT_NESTED\nSD_TEST_MARK ID=12\n")
+        with self.assertLogs(level=logging.WARNING) as log, \
+                patch.dict(dispatch.ready_gcode_handlers, {"CANCEL_PRINT": counted}), \
+                patch.object(sd, "do_cancel", wraps=sd.do_cancel) as stop, \
+                patch.object(stats, "note_cancel", wraps=stats.note_cancel) as note, \
+                patch.object(sd.on_error_gcode, "render",
+                             wraps=sd.on_error_gcode.render) as on_error:
+            dispatch.run_script("M23 cancel.gcode\nM24")
+            wait_for(lambda: not sd.is_active() and not mutex.test()
+                     and not dispatch.cancel_requested)
+            stop.assert_called_once()
+            note.assert_called_once()
+            on_error.assert_not_called()
+        self.assertEqual([record.getMessage() for record in log.records], [reason] * 4)
+        self.assertEqual(errors, [reason] * 4)
+        self.assertEqual(cancellations, [True, True])
+        self.assertEqual(marks, [11])
+        self.assertEqual(stats.state, "cancelled")
+        self.assertIsNone(sd.current_file)
+        self.assertEqual(sd.file_position, 0)
+        self.assertFalse(sd.cmd_from_sd)
+        self.assertFalse(pause.is_paused)
+        self.assertFalse(pause.sd_paused)
+        self.assertEqual(set(heaters.values()), {0.})
+
+        # Вне печати TEMPERATURE_WAIT прерывается без парковки.
+        heaters["heater_bed"] = 60.
+        with patch.dict(dispatch.ready_gcode_handlers, {"CANCEL_PRINT": counted}):
+            with self.expect_command_error(host.command_error, reason):
+                dispatch.run_script("CANCEL_TEST_SENSOR SENSOR=heater_bed MINIMUM=60\n"
+                                    "SD_TEST_MARK ID=13")
+            wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
+        self.assertEqual(cancellations, [True, True])
+        self.assertEqual(marks, [11])
+        self.assertEqual(set(heaters.values()), {0.})
+
+        # Callback подготовки уже ждёт mutex перед получением CANCEL.
+        calls.clear()
+        with self.assertLogs(level=logging.WARNING) as log:
+            with mutex:
+                dispatch.run_script_from_command(
+                    "_ZMOD_PRINT_PREPARED COMMAND=RUN_SHELL_COMMAND CMD=zprint PARAMS=old")
+                wait_for(lambda: len(mutex.queue) == 1)
+                dispatch.run_script("CANCEL")
+            wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
+        self.assertEqual([record.getMessage() for record in log.records], [reason])
+        self.assertIsNone(mod._print_pending)
+        self.assertFalse(any(name == "RUN_SHELL_COMMAND" and args.get("CMD") == "zprint"
+                             for name, args, _ in calls))
+
+        save = host.objects["save_variables"]
+        dispatch.run_script("SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")
+        with self.assertLogs(level=logging.WARNING) as log, \
+                patch.object(module, "urlopen", return_value=nullcontext()), \
+                patch.object(module.threading, "Thread",
+                             side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+            with mutex:
+                mod.update_metadata_async("cancel.gcode", "SD_TEST_MARK ID=14")
+                wait_for(lambda: len(mutex.queue) == 1)
+                dispatch.run_script("CANCEL")
+            wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
+        self.assertEqual([record.getMessage() for record in log.records], [reason])
+        self.assertIsNone(mod._metascan_pending)
+        self.assertEqual(save.allVariables["check_md5"], 0)
+        self.assertEqual(marks, [11])
+
+        file.write_text("SD_TEST_MARK ID=15\n")
+        dispatch.run_script("M23 cancel.gcode\nM24")
+        wait_for(lambda: not sd.is_active())
+        self.assertEqual(marks, [11, 15])
+        self.assertEqual(stats.state, "complete")
+        self.assertIsNone(sd.current_file)
 
     def check_afc(self, m, cfg, mod_dir, mapping):
         host = m.host

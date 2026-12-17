@@ -108,6 +108,7 @@ runs:
           /klippy/gcode.py
           /klippy/reactor.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/heaters.py
           /klippy/extras/gcode_arcs.py
           /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
