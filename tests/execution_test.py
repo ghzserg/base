@@ -875,7 +875,7 @@ class ExecutionTest(MatrixCase):
 
         def request(eventtime):
             self.assertTrue(mutex.test())
-            dispatch.run_script("CANCEL")
+            pause._handle_cancel_request(None)
             self.assertTrue(mutex.test())
             self.assertIs(dispatch.cancel_requested, True)
             self.assertEqual(set(heaters.values()), {0.})
@@ -1006,6 +1006,44 @@ class ExecutionTest(MatrixCase):
         self.assertEqual(sd.file_size, 0)
         self.assertIsNone(sd.current_file)
         self.assertFalse(sd.cmd_from_sd)
+
+        # GuppyScreen сбрасывает файл после отмены, включая print_stats.
+        def cancel_and_reset(eventtime):
+            pause._handle_cancel_request(None)
+            self.assertTrue(dispatch.cancel_requested)
+            dispatch.run_script("SDCARD_RESET_FILE")
+
+        def guppy_heat(gcmd):
+            reactor.register_callback(cancel_and_reset)
+            actual._wait_for_temperature(actual.heaters["extruder"])
+
+        dispatch.register_command("CANCEL_TEST_GUPPY", guppy_heat)
+        marks.clear()
+        heaters["extruder"] = 210.
+        file.write_text("CANCEL_TEST_GUPPY\nSD_TEST_MARK ID=34\n")
+        with self.assertLogs(level=logging.WARNING):
+            dispatch.run_script("M23 cancel.gcode\nM24")
+            wait_for(lambda: not sd.is_active() and not mutex.test()
+                     and not dispatch.cancel_requested)
+        self.assertEqual(marks, [])
+        self.assertEqual(stats.state, "standby")
+        self.assertIsNone(sd.current_file)
+        self.assertEqual(set(heaters.values()), {0.})
+
+        # После сброса файла можно сразу повторно запустить печать.
+        file.write_text("SD_TEST_MARK ID=35\n")
+        dispatch.run_script("M23 cancel.gcode\nM24")
+        wait_for(lambda: not sd.is_active())
+        self.assertEqual(marks, [35])
+        self.assertEqual(stats.state, "complete")
+        self.assertIsNone(sd.current_file)
+        self.assertFalse(dispatch.cancel_requested)
+
+        # При отключённом механизме API сохраняет штатный маршрут.
+        with patch.object(dispatch, "cancel_enabled", False), \
+                patch.object(dispatch, "run_script") as run:
+            pause._handle_cancel_request(None)
+            run.assert_called_once_with("CANCEL_PRINT")
 
         if self.profile.repo == "z_c5pro":
             # Очередь нагрева очищается до освобождения mutex.
