@@ -1030,6 +1030,15 @@ class ExecutionTest(MatrixCase):
         self.assertIsNone(sd.current_file)
         self.assertEqual(set(heaters.values()), {0.})
 
+        # После сброса файла можно сразу повторно запустить печать.
+        file.write_text("SD_TEST_MARK ID=35\n")
+        dispatch.run_script("M23 cancel.gcode\nM24")
+        wait_for(lambda: not sd.is_active())
+        self.assertEqual(marks, [35])
+        self.assertEqual(stats.state, "complete")
+        self.assertIsNone(sd.current_file)
+        self.assertFalse(dispatch.cancel_requested)
+
         # При отключённом механизме API сохраняет штатный маршрут.
         with patch.object(dispatch, "cancel_enabled", False), \
                 patch.object(dispatch, "run_script") as run:
