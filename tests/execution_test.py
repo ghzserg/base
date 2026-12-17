@@ -851,7 +851,7 @@ class ExecutionTest(MatrixCase):
         actual.printer = host
         actual.heaters = {
             name: SimpleNamespace(
-                check_busy=lambda eventtime: True,
+                check_busy=lambda eventtime, name=name: heaters[name] != 0.,
                 get_temp=lambda eventtime: (25., 210.),
                 set_temp=lambda target, name=name: heaters.__setitem__(name, target))
             for name in heaters
@@ -919,9 +919,9 @@ class ExecutionTest(MatrixCase):
             stop.assert_called_once()
             note.assert_called_once()
             on_error.assert_not_called()
-        self.assertEqual([record.getMessage() for record in log.records], [reason] * 4)
-        self.assertEqual(errors, [reason] * 4)
-        self.assertEqual(cancellations, [True, True])
+        self.assertEqual([record.getMessage() for record in log.records], [reason] * 2)
+        self.assertEqual(errors, [reason] * 2)
+        self.assertEqual(cancellations, [True])
         self.assertEqual(marks, [11])
         self.assertEqual(stats.state, "cancelled")
         self.assertIsNone(sd.current_file)
@@ -938,27 +938,26 @@ class ExecutionTest(MatrixCase):
                 dispatch.run_script("CANCEL_TEST_SENSOR SENSOR=heater_bed MINIMUM=60\n"
                                     "SD_TEST_MARK ID=13")
             wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
-        self.assertEqual(cancellations, [True, True])
+        self.assertEqual(cancellations, [True])
         self.assertEqual(marks, [11])
         self.assertEqual(set(heaters.values()), {0.})
 
         # Callback подготовки уже ждёт mutex перед получением CANCEL.
         calls.clear()
-        with self.assertLogs(level=logging.WARNING) as log:
+        with self.assertNoLogs(level=logging.WARNING):
             with mutex:
                 dispatch.run_script_from_command(
                     "_ZMOD_PRINT_PREPARED COMMAND=RUN_SHELL_COMMAND CMD=zprint PARAMS=old")
                 wait_for(lambda: len(mutex.queue) == 1)
                 dispatch.run_script("CANCEL")
             wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
-        self.assertEqual([record.getMessage() for record in log.records], [reason])
         self.assertIsNone(mod._print_pending)
         self.assertFalse(any(name == "RUN_SHELL_COMMAND" and args.get("CMD") == "zprint"
                              for name, args, _ in calls))
 
         save = host.objects["save_variables"]
         dispatch.run_script("SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")
-        with self.assertLogs(level=logging.WARNING) as log, \
+        with self.assertNoLogs(level=logging.WARNING), \
                 patch.object(module, "urlopen", return_value=nullcontext()), \
                 patch.object(module.threading, "Thread",
                              side_effect=lambda target, daemon: SimpleNamespace(start=target)):
@@ -967,7 +966,6 @@ class ExecutionTest(MatrixCase):
                 wait_for(lambda: len(mutex.queue) == 1)
                 dispatch.run_script("CANCEL")
             wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
-        self.assertEqual([record.getMessage() for record in log.records], [reason])
         self.assertIsNone(mod._metascan_pending)
         self.assertEqual(save.allVariables["check_md5"], 0)
         self.assertEqual(marks, [11])
@@ -978,6 +976,25 @@ class ExecutionTest(MatrixCase):
         self.assertEqual(marks, [11, 15])
         self.assertEqual(stats.state, "complete")
         self.assertIsNone(sd.current_file)
+
+        # Обычный вложенный макрос не прерывается, следующая строка SD не читается.
+        def ordinary(gcmd):
+            reactor.register_callback(request)
+            wait_for(lambda: dispatch.cancel_requested)
+            dispatch.run_script_from_command("SD_TEST_MARK ID=31")
+
+        dispatch.register_command("CANCEL_TEST_ORDINARY", ordinary)
+        marks.clear()
+        file.write_text("CANCEL_TEST_ORDINARY\nSD_TEST_MARK ID=32\n")
+        dispatch.run_script("M23 cancel.gcode\nM24")
+        wait_for(lambda: not sd.is_active() and not mutex.test()
+                 and not dispatch.cancel_requested)
+        self.assertEqual(marks, [31])
+        self.assertEqual(stats.state, "cancelled")
+        self.assertEqual(sd.file_position, 0)
+        self.assertEqual(sd.file_size, 0)
+        self.assertIsNone(sd.current_file)
+        self.assertFalse(sd.cmd_from_sd)
 
         if self.profile.repo == "z_ad5x":
             # Реальный перехват T-команды и макрос смены; вместо физической
