@@ -45,4 +45,4 @@ class StartPrintTest(MatrixCase):
                         m.variables["check_md5"] = checked
                         commands = m.render("_START_PRINT")
                         self.assertEqual(commands.count("CHECK_MD5 DELETE=True"),
-                                         int(filename == "regression.gcode" and force == 1 and checked == 0))
+                                         int(not filename.startswith("unzip/") and force == 1 and checked == 0))

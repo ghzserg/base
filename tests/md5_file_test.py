@@ -29,9 +29,12 @@ MD5_FILE_MUTATIONS = (
     Mutation("md5_file_force_delete", "DELETE по умолчанию",
              "corrupt_default", "C5-Pro", False, "zmod.py",
              "if delete:", "if True:", "md5.file.corrupt_default"),
-    Mutation("md5_file_no_3mf_exception", "распакованный 3MF",
+    Mutation("md5_file_skip_3mf_repeat", "повторная печать G-code",
              "3mf", "C5-Pro", False, "zmod.py",
-             "'3mf_print/' in filename", "'unused_3mf_print/' in filename", "md5.file.3mf"),
+             "if 'unzip/' in filename:", "if 'unzip/' in filename or '3mf_print/' in filename:", "md5.file.3mf"),
+    Mutation("md5_file_check_unzip", "родной экран",
+             "unzip", "AD5M-switch", False, "zmod.py",
+             "if 'unzip/' in filename:", "if False:", "md5.file.unzip"),
     Mutation("md5_file_no_arc_warning", "дуги",
              "arc_g2", "AD5M-switch", False, "zmod.py",
              "if name not in commands:", "if False:", "md5.file.arc_g2"),
@@ -95,6 +98,8 @@ class Md5FileTest(MatrixCase):
         "corrupt_delete": (True, False, False),
         "corrupt_delete_lower": (True, False, False),
         "3mf": (False, True, False),
+        "3mf_corrupt": (True, True, False),
+        "3mf_old": (False, True, True),
         "arc_g2": (False, True, False),
         "arc_g3": (False, True, False),
         "arc_swap_off": (False, True, False),
@@ -146,8 +151,8 @@ class Md5FileTest(MatrixCase):
         if check == "valid_nested":
             name = work / "каталог" / "model\'s [1].gcode"
             name.parent.mkdir()
-        if check in ("3mf", "unzip"):
-            name = work / ("3mf_print" if check == "3mf" else "unzip") / name.name
+        if check.startswith("3mf") or check == "unzip":
+            name = work / ("unzip" if check == "unzip" else "3mf_print") / name.name
             name.parent.mkdir()
         if check == "fifo":
             os.mkfifo(name)
@@ -199,7 +204,11 @@ class Md5FileTest(MatrixCase):
             payload = payload.replace(b"\n", b"\r\n")
         if check not in ("missing_name", "missing_file"):
             content = payload
-            if check not in ("missing_md5", "3mf", "unzip"):
+            if check in ("3mf", "3mf_corrupt"):
+                # Заголовок агента: MD5 всего тела после первой строки.
+                digest = hashlib.md5(payload).hexdigest().encode()
+                content = b"; MD5:" + digest + b"\n" + (payload.replace(b"X12", b"X13") if check == "3mf_corrupt" else payload)
+            elif check not in ("missing_md5", "3mf_old", "unzip"):
                 digest = hashlib.md5(payload).hexdigest().encode()
                 if check == "corrupt_start":
                     content = payload.replace(b"START_PRINT", b"XTART_PRINT")
@@ -328,9 +337,9 @@ class Md5FileTest(MatrixCase):
                                 "arc_compact", "arc_lowercase", "plane_commands", "plane_fallback",
                                 "block_boundary_arc", "numbered_arcs")
             wanted_calls = (["SAVE_VARIABLE VARIABLE=check_md5 VALUE=0", "CANCEL_PRINT"]
-                            if reject else [] if check in ("3mf", "unzip")
+                            if reject else [] if check == "unzip"
                             else ["SAVE_VARIABLE VARIABLE=check_md5 VALUE=1"])
-            if check not in ("3mf", "unzip"):
+            if check != "unzip":
                 wanted_calls.insert(0, "SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")
             wanted = (reject, expected[1], wanted_calls, warning, expected[2])
             actual = (rejected, name.exists(), calls,
@@ -340,7 +349,7 @@ class Md5FileTest(MatrixCase):
                 raise ContractViolation("md5.file." + check, f"{actual} вместо {wanted}")
             # Проверяем именно видимые в консоли сообщения, их порядок и
             # отсутствие ложного «MD5 совпала» после предупреждения/ошибки.
-            if check in ("missing_name", "missing_file", "fifo", "directory", "3mf", "unzip"):
+            if check in ("missing_name", "missing_file", "fifo", "directory", "unzip"):
                 info = []
             else:
                 info = [f"info Started MD5 check {name}"]

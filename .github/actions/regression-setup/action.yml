@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: '1.7'
+        ref: '6ee192aad6f954fafd8e6e74558543b24e8d626f'
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -67,6 +67,12 @@ runs:
           /moonraker.conf
           /translate/en/
           /translate/ru/
+    # Совместная проверка общего Python-модуля до его распространения.
+    - name: Подключить общий zmod.py из ветки MD5
+      shell: bash
+      run: |
+        cp .test-deps/z_ff5m/.shell/zmod.py .test-deps/z_ad5x/.shell/zmod.py
+        cp .test-deps/z_ff5m/.shell/zmod.py .test-deps/z_c5pro/.shell/zmod.py
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod
