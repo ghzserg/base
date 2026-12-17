@@ -132,7 +132,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5
-        ref: zmod-cancel
+        ref: main
         path: .test-deps/zmod_klipper_c5
         persist-credentials: false
         sparse-checkout-cone-mode: false
