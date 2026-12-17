@@ -820,9 +820,8 @@ class ExecutionTest(MatrixCase):
                     self.check_cancel_request(host, dispatch, mod, sd, stats, pause, reactor,
                                               mutex, file, marks, calls, heaters, module,
                                               directory, wait_for)
-                    if self.profile.repo != "z_c5pro":
-                        self.check_cancel_mesh(host, dispatch, reactor, mutex, marks,
-                                               directory, wait_for)
+                    self.check_cancel_mesh(host, dispatch, reactor, mutex, marks,
+                                           directory, wait_for)
                 finished.append(True)
             finally:
                 reactor.end()
@@ -1029,6 +1028,31 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(actual.pending_extruders, [])
             self.assertEqual(set(heaters.values()), {0.})
 
+            # Проверяем диспетчеризацию fast_G1, подменяя только C-парсер
+            # и физическое движение. Текущий ход завершается, следующий нет.
+            moves = []
+            def fast_move(x=None, y=None, z=None, e=None, f=None):
+                moves.append(x)
+                reactor.register_callback(request)
+                wait_for(lambda: dispatch.cancel_requested)
+            def parse(line, length, params):
+                params.X = float(line.split(b"X")[1])
+                return 0
+            params = SimpleNamespace(has_X=True, has_Y=False, has_Z=False,
+                                     has_E=False, has_F=False)
+            marks.clear()
+            file.write_text("G1 X10\nG1 X20\nSD_TEST_MARK ID=33\n")
+            with patch.object(sd, "gcode_move", SimpleNamespace(fast_G1=fast_move)), \
+                    patch.object(sd, "_g1_params", params), \
+                    patch.object(sd, "chelper_lib", SimpleNamespace(gcode_parse_g1=parse)):
+                dispatch.run_script("M23 cancel.gcode\nM24")
+                wait_for(lambda: not sd.is_active() and not mutex.test()
+                         and not dispatch.cancel_requested)
+            self.assertEqual(moves, [10.])
+            self.assertEqual(marks, [])
+            self.assertEqual(stats.state, "cancelled")
+            self.assertIsNone(sd.current_file)
+
         if self.profile.repo == "z_ad5x":
             # Реальный перехват T-команды и макрос смены; вместо физической
             # операции IFS ждём нагрев. Отдельно проверяем ожидание ответа IFS.
@@ -1126,10 +1150,15 @@ class ExecutionTest(MatrixCase):
             count += 1
             position[2] = .1
             events.append(("probe", tuple(position)))
-            results.append(probe_module.manual_probe.create_probe_result(position))
+            if self.profile.repo == "z_c5pro":
+                return_position = position[:3]
+            else:
+                results.append(probe_module.manual_probe.create_probe_result(position))
             if count == cancel_at:
                 reactor.register_callback(request)
                 wait_for(lambda: dispatch.cancel_requested)
+            if self.profile.repo == "z_c5pro":
+                return return_position
 
         def pull():
             values = results[:]
@@ -1141,9 +1170,24 @@ class ExecutionTest(MatrixCase):
 
         hardware = SimpleNamespace(run_probe=measure, pull_probed_results=pull,
                                    end_probe_session=end)
-        params = probe_module.ProbeParameterHelper(probe_config)
-        session = probe_module.SampleAveragingHelper(
-            probe_config, params, lambda gcmd: hardware)
+        if self.profile.repo == "z_c5pro":
+            session = probe_module.ProbeSessionHelper.__new__(probe_module.ProbeSessionHelper)
+            session.printer = host
+            session.mcu_probe = SimpleNamespace(multi_probe_begin=lambda: None,
+                                                multi_probe_end=end)
+            session.multi_probe_pending = False
+            session.results = []
+            session.get_probe_params = lambda gcmd=None: {
+                "probe_speed": 5., "lift_speed": 5., "samples": 1,
+                "sample_retract_dist": 2., "samples_tolerance": .1,
+                "samples_tolerance_retries": 0, "samples_result": "average"}
+            session._probe = measure
+            host.register_event_handler("gcode:command_error", session._handle_command_error)
+            params = session
+        else:
+            params = probe_module.ProbeParameterHelper(probe_config)
+            session = probe_module.SampleAveragingHelper(
+                probe_config, params, lambda gcmd: hardware)
         probe = SimpleNamespace(get_probe_params=params.get_probe_params,
                                 get_offsets=probe_module.ProbeOffsetsHelper(probe_config).get_offsets,
                                 start_probe_session=session.start_probe_session,
@@ -1187,7 +1231,7 @@ class ExecutionTest(MatrixCase):
                 self.assertEqual(events[-2][1][2], 5.)
                 self.assertEqual(events[-1][1][2], 5.)
                 self.assertEqual(sum(event[0] == "end" for event in events), 1)
-                self.assertIsNone(session.hw_probe_session)
+                self.assertFalse(session.multi_probe_pending) if self.profile.repo == "z_c5pro" else self.assertIsNone(session.hw_probe_session)
                 self.assertEqual(session.results, [])
                 self.assertIsNone(mesh.get_mesh())
                 self.assertEqual(mesh.pmgr.get_profiles(), profiles)
@@ -1203,7 +1247,7 @@ class ExecutionTest(MatrixCase):
             self.assertIsNotNone(mesh.get_mesh())
             self.assertIn("recovered", mesh.pmgr.get_profiles())
             self.assertEqual(mesh.pmgr.get_profiles()["existing"], profiles["existing"])
-            self.assertIsNone(session.hw_probe_session)
+            self.assertFalse(session.multi_probe_pending) if self.profile.repo == "z_c5pro" else self.assertIsNone(session.hw_probe_session)
             self.assertEqual(sum(event[0] == "end" for event in events), 1)
 
     def check_afc(self, m, cfg, mod_dir, mapping):
