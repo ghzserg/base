@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: '6ee192aad6f954fafd8e6e74558543b24e8d626f'
+        ref: '1.7'
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -68,7 +68,7 @@ runs:
           /translate/en/
           /translate/ru/
     # Совместная проверка общего Python-модуля до его распространения.
-    - name: Подключить общий zmod.py из ветки MD5
+    - name: Подключить общий zmod.py из ветки 1.7
       shell: bash
       run: |
         cp .test-deps/z_ff5m/.shell/zmod.py .test-deps/z_ad5x/.shell/zmod.py
