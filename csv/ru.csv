@@ -496,3 +496,6 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP от 1 до 30 мм3, CO
 Home all axes and load a bed mesh;Выполните парковку по всем осям и загрузите карту стола
 Clear the X and Y offsets;Сбросьте смещение по X и Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Точки считаются слева направо. Умножьте номер первой чистой точки на
+Cancel the current operation;Отменить текущую операцию
+Switch to Z-Mod Klipper to use CANCEL;Для использования CANCEL перейдите на Klipper Z-Mod
+Disable the native screen to use CANCEL;Для использования CANCEL отключите родной экран

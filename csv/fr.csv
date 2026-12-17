@@ -499,3 +499,6 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP doit être compris entre
 Home all axes and load a bed mesh;Faites la prise d’origine de tous les axes et chargez un maillage du plateau
 Clear the X and Y offsets;Réinitialisez les décalages X et Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Les points sont numérotés de gauche à droite. Multipliez le numéro du premier point de couleur pure par
+Cancel the current operation;Annuler l’opération en cours
+Switch to Z-Mod Klipper to use CANCEL;Passez à Klipper Z-Mod pour utiliser CANCEL
+Disable the native screen to use CANCEL;Désactivez l’écran d’origine pour utiliser CANCEL

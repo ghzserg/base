@@ -499,3 +499,6 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP deve estar entre 1 e 30 
 Home all axes and load a bed mesh;Faça a referência de todos os eixos e carregue uma malha da mesa
 Clear the X and Y offsets;Zere os deslocamentos de X e Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Os pontos são numerados da esquerda para a direita. Multiplique o número do primeiro ponto de cor pura por
+Cancel the current operation;Cancelar a operação atual
+Switch to Z-Mod Klipper to use CANCEL;Mude para o Klipper Z-Mod para usar CANCEL
+Disable the native screen to use CANCEL;Desative o ecrã original para usar CANCEL
