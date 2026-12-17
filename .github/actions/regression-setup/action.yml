@@ -29,7 +29,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ad5x
-        ref: '1.7'
+        ref: zmod-cancel-ad5x
         path: .test-deps/z_ad5x
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -98,7 +98,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper
-        ref: main
+        ref: zmod-cancel-ad5x
         path: .test-deps/zmod_klipper
         persist-credentials: false
         sparse-checkout-cone-mode: false
