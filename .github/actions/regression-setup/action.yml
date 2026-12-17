@@ -125,6 +125,10 @@ runs:
           /klippy/extras/fan_generic.py
           /klippy/extras/pulse_counter.py
           /klippy/extras/output_pin.py
+          /klippy/pins.py
+          /klippy/extras/probe.py
+          /klippy/extras/manual_probe.py
+          /klippy/extras/bed_mesh.py
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5

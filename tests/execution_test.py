@@ -820,6 +820,8 @@ class ExecutionTest(MatrixCase):
                     self.check_cancel_request(host, dispatch, mod, sd, stats, pause, reactor,
                                               mutex, file, marks, calls, heaters, module,
                                               directory, wait_for)
+                    self.check_cancel_mesh(host, dispatch, reactor, mutex, marks,
+                                           directory, wait_for)
                 finished.append(True)
             finally:
                 reactor.end()
@@ -1034,6 +1036,125 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(marks, [21, 23])
             self.assertEqual(stats.state, "complete")
             self.assertIsNone(sd.current_file)
+
+    def check_cancel_mesh(self, host, dispatch, reactor, mutex, marks,
+                          directory, wait_for):
+        # Отдельное пространство имён для относительных импортов Klipper.
+        import configparser
+        from copy import deepcopy
+        package = ModuleType("_cancel_mesh_klipper")
+        package.__path__ = [str(directory / "extras")]
+        with patch.dict(sys.modules, {package.__name__: package,
+                                     "pins": load_module(directory, "pins.py")}):
+            mesh_module = importlib.import_module(package.__name__ + ".bed_mesh")
+            probe_module = mesh_module.probe
+        cfg = configparser.ConfigParser()
+        cfg.read_dict({"bed_mesh": {"mesh_min": "10,10", "mesh_max": "30,30",
+                                    "probe_count": "3,3"},
+                       "probe": {"z_offset": "0"}})
+        config = host.section(cfg, "bed_mesh")
+        probe_config = host.section(cfg, "probe")
+        position = [0., 0., 5., 0.]
+        events = []
+        results = []
+        cancel_at = None
+        count = 0
+
+        def move(coords, speed):
+            for i, value in enumerate(coords):
+                if value is not None:
+                    position[i] = value
+            events.append(("move", tuple(position)))
+
+        def request(eventtime):
+            self.assertTrue(mutex.test())
+            dispatch.run_script("CANCEL")
+            self.assertTrue(dispatch.cancel_requested)
+
+        def measure(gcmd):
+            nonlocal count
+            count += 1
+            position[2] = .1
+            events.append(("probe", tuple(position)))
+            results.append(probe_module.manual_probe.create_probe_result(position))
+            if count == cancel_at:
+                reactor.register_callback(request)
+                wait_for(lambda: dispatch.cancel_requested)
+
+        def pull():
+            values = results[:]
+            results.clear()
+            return values
+
+        def end():
+            events.append(("end", tuple(position)))
+
+        hardware = SimpleNamespace(run_probe=measure, pull_probed_results=pull,
+                                   end_probe_session=end)
+        params = probe_module.ProbeParameterHelper(probe_config)
+        session = probe_module.SampleAveragingHelper(
+            probe_config, params, lambda gcmd: hardware)
+        probe = SimpleNamespace(get_probe_params=params.get_probe_params,
+                                get_offsets=probe_module.ProbeOffsetsHelper(probe_config).get_offsets,
+                                start_probe_session=session.start_probe_session,
+                                get_status=lambda eventtime: {"name": "probe"})
+        writes = {}
+        toolhead = SimpleNamespace(manual_move=move, get_position=lambda: position[:],
+                                   get_last_move_time=reactor.monotonic,
+                                   get_status=lambda eventtime: {"homed_axes": "xyz"})
+        # Подменяем только границы стенда; построение и сохранение карты штатные.
+        with patch.dict(host.objects, {"toolhead": toolhead, "probe": probe,
+                        "configfile": SimpleNamespace(set=lambda section, key, value:
+                                                      writes.__setitem__((section, key), value)),
+                        "gcode_move": SimpleNamespace(set_move_transform=lambda transform: None,
+                                                      reset_last_position=lambda: None)}):
+            for name in ("BED_MESH_CALIBRATE", "BED_MESH_PROFILE", "BED_MESH_OUTPUT",
+                         "BED_MESH_MAP", "BED_MESH_CLEAR", "BED_MESH_OFFSET"):
+                dispatch.register_command(name, None)
+            mesh = mesh_module.BedMesh(config)
+            dispatch.run_script("BED_MESH_CALIBRATE PROFILE=existing")
+            self.assertEqual(count, 9)
+            self.assertIsNotNone(mesh.get_mesh())
+            profiles = deepcopy(mesh.pmgr.get_profiles())
+            saved = deepcopy(writes)
+            self.assertIn("existing", profiles)
+
+            def nested(gcmd):
+                dispatch.run_script_from_command(
+                    "BED_MESH_CALIBRATE PROFILE=unfinished\\nSD_TEST_MARK ID=90")
+
+            dispatch.register_command("CANCEL_TEST_MESH", nested)
+            for cancel_at in (4, 9):
+                count = 0
+                events.clear()
+                marks.clear()
+                with self.expect_command_error(host.command_error, "Operation cancelled"):
+                    dispatch.run_script("CANCEL_TEST_MESH")
+                wait_for(lambda: not mutex.test() and not dispatch.cancel_requested)
+                self.assertEqual(count, cancel_at)
+                self.assertEqual([event[0] for event in events[-3:]],
+                                 ["probe", "move", "end"])
+                self.assertEqual(events[-2][1][2], 5.)
+                self.assertEqual(events[-1][1][2], 5.)
+                self.assertEqual(sum(event[0] == "end" for event in events), 1)
+                self.assertIsNone(session.hw_probe_session)
+                self.assertEqual(session.results, [])
+                self.assertIsNone(mesh.get_mesh())
+                self.assertEqual(mesh.pmgr.get_profiles(), profiles)
+                self.assertEqual(writes, saved)
+                self.assertEqual(marks, [])
+                self.assertFalse(dispatch.cancel_requested)
+
+            cancel_at = None
+            count = 0
+            events.clear()
+            dispatch.run_script("BED_MESH_CALIBRATE PROFILE=recovered")
+            self.assertEqual(count, 9)
+            self.assertIsNotNone(mesh.get_mesh())
+            self.assertIn("recovered", mesh.pmgr.get_profiles())
+            self.assertEqual(mesh.pmgr.get_profiles()["existing"], profiles["existing"])
+            self.assertIsNone(session.hw_probe_session)
+            self.assertEqual(sum(event[0] == "end" for event in events), 1)
 
     def check_afc(self, m, cfg, mod_dir, mapping):
         host = m.host
