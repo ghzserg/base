@@ -1007,7 +1007,7 @@ class ExecutionTest(MatrixCase):
         self.assertIsNone(sd.current_file)
         self.assertFalse(sd.cmd_from_sd)
 
-        # GuppyScreen отправляет сброс файла сразу после API отмены.
+        # GuppyScreen сбрасывает файл после отмены, включая print_stats.
         def cancel_and_reset(eventtime):
             pause._handle_cancel_request(None)
             self.assertTrue(dispatch.cancel_requested)
@@ -1026,7 +1026,7 @@ class ExecutionTest(MatrixCase):
             wait_for(lambda: not sd.is_active() and not mutex.test()
                      and not dispatch.cancel_requested)
         self.assertEqual(marks, [])
-        self.assertEqual(stats.state, "cancelled")
+        self.assertEqual(stats.state, "standby")
         self.assertIsNone(sd.current_file)
         self.assertEqual(set(heaters.values()), {0.})
 
