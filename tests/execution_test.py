@@ -3,8 +3,11 @@ import importlib
 import hashlib
 import json
 import logging
+import os
+import time
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
@@ -20,6 +23,7 @@ class ExecutionTest(MatrixCase):
     SCENARIOS = (("default", {}), ("sd_lifecycle", {"disable_priming": 1, "mesh_test": 0,
                                                   "clear": "_CLEAR1", "force_md5": 0}),
                  ("sd_ifs", {"use_trash_on_print": 2}), ("sd_control", {}),
+                 ("cancel_lifecycle", {}),
                  ("md5_lifecycle", {"force_md5": 1, "disable_priming": 1, "mesh_test": 0}),
                  ("sd_motion_lifecycle", {"disable_priming": 1, "mesh_test": 0,
                                           "clear": "_CLEAR1", "force_md5": 0,
@@ -29,6 +33,8 @@ class ExecutionTest(MatrixCase):
                                          "load_zoffset": 0}))
 
     def runTest(self, mutation=None):
+        if self.scenario == "cancel_lifecycle" and (self.screen or not self.new):
+            self.skipTest("CANCEL проверяется на новом Klipper без родного экрана")
         if self.scenario == "sd_control" and self.screen:
             self.skipTest("Управление печатью с родным экраном зависит от внешнего процесса Flashforge")
         if self.scenario == "sd_lifecycle" and (self.profile.repo != "z_ff5m" or self.screen):
@@ -205,7 +211,8 @@ class ExecutionTest(MatrixCase):
             host.objects["virtual_sdcard"] = sd
             # В этой цепочке ввод синхронный. SD-карта проверяет занятость
             # диспетчера перед чтением каждой строки.
-            dispatch.get_mutex().test = lambda: False
+            if self.scenario != "cancel_lifecycle":
+                dispatch.get_mutex().test = lambda: False
             aliases.update(("SDCARD_PRINT_FILE", "SDCARD_RESET_FILE", "M24",
                             "M25", "SET_PRINT_STATS_INFO"))
         if model is not None:
@@ -224,6 +231,23 @@ class ExecutionTest(MatrixCase):
         duration = (1. if screen else 4.) if self.profile.repo == "z_c5pro" else 10.
         clock, timers = boot_printer(m, directory, variables_file.with_name("native.json"),
                                     zmod_module, hardware, duration)
+        if self.scenario == "cancel_lifecycle":
+            # Инициализация остаётся виртуальной, но ожидание mutex и SD
+            # выполняет настоящий reactor соответствующего Klipper.
+            native = SimpleNamespace(get_ffi=lambda: (None, SimpleNamespace(
+                get_monotonic=time.monotonic)))
+            with patch.dict(sys.modules, {"chelper": native,
+                                          "util": SimpleNamespace(
+                                              set_nonblock=lambda fd: os.set_blocking(fd, False))}):
+                reactor = load_module(directory, "reactor.py").PollReactor()
+                p["toolhead"]["homed_axes"] = "xyz"
+                mod = host.objects["zmod"]
+                host.get_state_message = lambda: ("Printer is ready", "ready")
+                host.reactor = mod.reactor = sd.reactor = stats.reactor = reactor
+                dispatch.mutex = mutex = reactor.mutex()
+                self.check_cancel_lifecycle(host, dispatch, mod, sd, stats, pause, reactor,
+                                            mutex, variables_file, marks, calls, heaters, zmod_module)
+            return
         if self.scenario == "md5_lifecycle":
             # Реальные VirtualSD, CHECK_MD5, START_PRINT, SAVE_VARIABLE и
             # CANCEL_PRINT. Не подменяем отмену или остановку SD.
@@ -651,6 +675,159 @@ class ExecutionTest(MatrixCase):
             self.assertLess(names.index("TEMPERATURE_WAIT"), names.index("SET_INPUT_SHAPER"))
             self.assertEqual(names[-1], "TEST_AFTER_START")
 
+
+    def check_cancel_lifecycle(self, host, dispatch, mod, sd, stats, pause, reactor,
+                               mutex, variables_file, marks, calls, heaters, module):
+        reason = "Прервано ожидание"
+        errors = []
+        host.register_event_handler("gcode:command_error", lambda: errors.append(reason))
+
+        def interrupted(gcmd):
+            raise gcmd.error(reason)
+
+        def nested(gcmd):
+            dispatch.run_script_from_command("CANCEL_TEST_ERROR\nSD_TEST_MARK ID=90")
+
+        def wait_for(predicate):
+            deadline = reactor.monotonic() + 2.
+            while not predicate():
+                if reactor.monotonic() >= deadline:
+                    raise AssertionError("Не дождались callback или освобождения mutex")
+                reactor.pause(reactor.monotonic() + .001)
+
+        def cancel(eventtime):
+            dispatch.run_script("CANCEL_PRINT")
+
+        def hold(gcmd):
+            # CANCEL_PRINT должен ждать освобождения mutex, не захватывать
+            # его повторно из выполняющегося обработчика SD.
+            self.assertTrue(mutex.test())
+            reactor.register_callback(cancel)
+            wait_for(lambda: len(mutex.queue) == 1)
+            self.assertTrue(sd.is_active())
+
+        dispatch.register_command("CANCEL_TEST_ERROR", interrupted)
+        dispatch.register_command("CANCEL_TEST_NESTED", nested)
+        dispatch.register_command("CANCEL_TEST_HOLD", hold)
+        file = variables_file.with_name("cancel.gcode")
+        finished = []
+
+        def scenario(eventtime):
+            try:
+                # Один command_error проходит через оба уровня, хвосты
+                # обоих скриптов не выполняются, mutex освобождается.
+                with self.expect_command_error(host.command_error, reason):
+                    dispatch.run_script("CANCEL_TEST_NESTED\nSD_TEST_MARK ID=91")
+                self.assertEqual(errors, [reason, reason])
+                self.assertEqual(marks, [])
+                self.assertFalse(mutex.test())
+
+                file.write_text("SD_TEST_MARK ID=1\nCANCEL_TEST_NESTED\nSD_TEST_MARK ID=2\n")
+                with self.assertLogs(level=logging.WARNING) as log, \
+                        patch.object(sd.on_error_gcode, "render",
+                                     wraps=sd.on_error_gcode.render) as on_error:
+                    dispatch.run_script("M23 cancel.gcode\nM24")
+                    wait_for(lambda: not sd.is_active())
+                    on_error.assert_called_once()
+                self.assertEqual([record.getMessage() for record in log.records], [reason, reason])
+                self.assertTrue(all(record.levelno == logging.WARNING and not record.exc_info
+                                    for record in log.records), log.output)
+                self.assertEqual(marks, [1])
+                self.assertEqual(stats.state, "error")
+                self.assertEqual(stats.error_message, reason)
+                self.assertEqual(errors, [reason] * 4)
+                self.assertFalse(sd.cmd_from_sd)
+                self.assertFalse(mutex.test())
+                dispatch.run_script("SDCARD_RESET_FILE")
+
+                # Обычный CANCEL_PRINT, поставленный в очередь из другого
+                # callback, отменяет активный файл ровно один раз.
+                marks.clear()
+                heaters.update(heater_bed=60., extruder=210.)
+                file.write_text("SD_TEST_MARK ID=3\nCANCEL_TEST_HOLD\nSD_TEST_MARK ID=4\n")
+                with patch.object(sd, "do_cancel", wraps=sd.do_cancel) as stop, \
+                        patch.object(stats, "note_cancel", wraps=stats.note_cancel) as note:
+                    dispatch.run_script("M23 cancel.gcode\nM24")
+                    wait_for(lambda: not sd.is_active() and not mutex.test())
+                    stop.assert_called_once()
+                    note.assert_called_once()
+                self.assertEqual(marks, [3])
+                self.assertEqual(stats.state, "cancelled")
+                self.assertIsNone(sd.current_file)
+                self.assertFalse(sd.cmd_from_sd)
+                self.assertFalse(pause.is_paused)
+                self.assertEqual(set(heaters.values()), {0.})
+
+                # Отменённый callback может уже ждать mutex. После отмены
+                # новый запрос не должен быть очищен старым callback.
+                prepared = "_ZMOD_PRINT_PREPARED COMMAND=RUN_SHELL_COMMAND CMD=zprint PARAMS="
+                calls.clear()
+                with mutex:
+                    dispatch.run_script_from_command(prepared + "old")
+                    wait_for(lambda: len(mutex.queue) == 1)
+                    dispatch.run_script_from_command("_ZMOD_CANCEL_PREPARED")
+                    dispatch.run_script_from_command(prepared + "new")
+                    wait_for(lambda: len(mutex.queue) == 2)
+                    self.assertEqual(calls, [])
+                wait_for(lambda: not mutex.test() and mod._print_pending is None)
+                starts = [args["PARAMS"] for name, args, _ in calls
+                          if name == "RUN_SHELL_COMMAND" and args.get("CMD") == "zprint"]
+                self.assertEqual(starts, ["new"])
+
+                # Реальный async callback metascan; сеть и запуск потока
+                # заменены только на границе запроса к Moonraker.
+                save = host.objects["save_variables"]
+                dispatch.run_script("SAVE_VARIABLE VARIABLE=check_md5 VALUE=0")
+                marks.clear()
+                with patch.object(module, "urlopen", return_value=nullcontext()), \
+                        patch.object(module.threading, "Thread",
+                            side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+                    with mutex:
+                        mod.update_metadata_async("old.gcode", "SD_TEST_MARK ID=5")
+                        wait_for(lambda: len(mutex.queue) == 1)
+                        dispatch.run_script_from_command("_ZMOD_CANCEL_PREPARED")
+                        mod.update_metadata_async("new.gcode", "SD_TEST_MARK ID=6")
+                        wait_for(lambda: len(mutex.queue) == 2)
+                        self.assertEqual(save.allVariables["check_md5"], 0)
+                    wait_for(lambda: not mutex.test() and mod._metascan_pending is None)
+                self.assertEqual(marks, [6])
+                self.assertEqual(save.allVariables["check_md5"], 1)
+                # Ошибка в уже допущенном callback не оставляет запрос активным.
+                responses = []
+                dispatch.register_output_handler(responses.append)
+                with self.assertLogs(level=logging.WARNING) as log, \
+                        patch.object(module, "urlopen", return_value=nullcontext()), \
+                        patch.object(module.threading, "Thread",
+                                     side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+                    mod.update_metadata_async("failure.gcode", "CANCEL_TEST_ERROR")
+                    wait_for(lambda: not mutex.test() and mod._metascan_pending is None)
+                self.assertEqual([record.getMessage() for record in log.records], [reason])
+                self.assertTrue(all(record.levelno == logging.WARNING and not record.exc_info
+                                    for record in log.records), log.output)
+                self.assertTrue(any("3MF:" in msg and reason in msg for msg in responses))
+                dispatch.run_script("_ZMOD_CHECK_PRINT_PREPARED")
+
+                # После ошибки и отмены можно начать новый файл.
+                file.write_text("SD_TEST_MARK ID=7\n")
+                dispatch.run_script("M23 cancel.gcode\nM24")
+                wait_for(lambda: not sd.is_active())
+                self.assertEqual(marks, [6, 7])
+                self.assertEqual(stats.state, "complete")
+                self.assertIsNone(sd.current_file)
+                self.assertFalse(mutex.test())
+                finished.append(True)
+            finally:
+                reactor.end()
+
+        reactor.register_callback(scenario)
+        # Защита от зависания самого механизма ожидания mutex.
+        reactor.register_callback(lambda eventtime: reactor.end(),
+                                  reactor.monotonic() + 10.)
+        try:
+            reactor.run()
+            self.assertEqual(finished, [True])
+        finally:
+            reactor.finalize()
 
     def check_afc(self, m, cfg, mod_dir, mapping):
         host = m.host
