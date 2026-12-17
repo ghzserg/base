@@ -259,7 +259,7 @@ class ExecutionTest(MatrixCase):
                 reason = cfg.get("zmod", "md5_deleted").replace("{filename}", str(second))
                 with self.assertLogs(level=logging.WARNING) as log:
                     dispatch.run_script(f"SAVE_VARIABLE VARIABLE=check_md5 VALUE={stale}")
-                    dispatch.run_script("M23 3mf_print/md5-second.gcode\nM24")
+                    dispatch.run_script("M23 /3mf_print/md5-second.gcode\nM24")
                     clock.advance(clock.now)
                 self.assertTrue(all(record.getMessage().rstrip().endswith(reason)
                                     for record in log.records), log.output)
@@ -636,6 +636,8 @@ class ExecutionTest(MatrixCase):
             p["toolhead"]["homed_axes"] = "xyz"
             host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
             dispatch.run_script("SAVE_ZMOD_DATA MESH_TEST=0 CLEAR=_CLEAR1 DISABLE_PRIMING=1")
+            # В этом сценарии стенд моделирует уже распакованный первичный 3MF.
+            dispatch.run_script("SAVE_VARIABLE VARIABLE=check_md5 VALUE=2")
             start = "START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210"
             calls.clear()
             fail_bed_wait = True
