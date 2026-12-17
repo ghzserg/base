@@ -247,33 +247,31 @@ class ExecutionTest(MatrixCase):
             dispatch.run_script("_STOP")
             self.assertEqual(save.allVariables["check_md5"], 0)
             payload = b"START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210\nSD_TEST_MARK ID=2\n"
-            for stale in (1, 2):
-                second.write_bytes(payload + b"; MD5: " + b"0" * 32 + b"\n")
-                host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
-                if client["c5pro"] and screen:
-                    # Обмен данными о головах с родной платой — аппаратная граница.
-                    dispatch.register_command("_T_PREPARE_RESTORE", None)
-                    dispatch.register_command("_T_PREPARE_RESTORE", hardware)
-                heaters.update(heater_bed=60., extruder=210.)
-                calls.clear()
-                reason = cfg.get("zmod", "md5_deleted").replace("{filename}", str(second))
-                with self.assertLogs(level=logging.WARNING) as log:
-                    dispatch.run_script(f"SAVE_VARIABLE VARIABLE=check_md5 VALUE={stale}")
-                    dispatch.run_script("M23 /3mf_print/md5-second.gcode\nM24")
-                    clock.advance(clock.now)
-                self.assertTrue(all(record.getMessage().rstrip().endswith(reason)
-                                    for record in log.records), log.output)
-                self.assertEqual(marks, [1])
-                self.assertFalse(second.exists())
-                self.assertFalse(sd.is_active())
-                self.assertIsNone(sd.current_file)
-                self.assertEqual(sd.file_position, 0)
-                self.assertEqual(stats.state, "cancelled")
-                self.assertEqual(save.allVariables["check_md5"], 0)
-                self.assertEqual(set(heaters.values()), {0.})
-                self.assertFalse(pause.is_paused)
-                self.assertIn("CANCEL_PRINT", host.chained)
-                self.assertIn("_STOP", host.chained)
+            second.write_bytes(payload + b"; MD5: " + b"0" * 32 + b"\n")
+            host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
+            if client["c5pro"] and screen:
+                # Обмен данными о головах с родной платой — аппаратная граница.
+                dispatch.register_command("_T_PREPARE_RESTORE", None)
+                dispatch.register_command("_T_PREPARE_RESTORE", hardware)
+            heaters.update(heater_bed=60., extruder=210.)
+            calls.clear()
+            reason = cfg.get("zmod", "md5_deleted").replace("{filename}", str(second))
+            with self.assertLogs(level=logging.WARNING) as log:
+                dispatch.run_script("M23 /3mf_print/md5-second.gcode\nM24")
+                clock.advance(clock.now)
+            self.assertTrue(all(record.getMessage().rstrip().endswith(reason)
+                                for record in log.records), log.output)
+            self.assertEqual(marks, [1])
+            self.assertFalse(second.exists())
+            self.assertFalse(sd.is_active())
+            self.assertIsNone(sd.current_file)
+            self.assertEqual(sd.file_position, 0)
+            self.assertEqual(stats.state, "cancelled")
+            self.assertEqual(save.allVariables["check_md5"], 0)
+            self.assertEqual(set(heaters.values()), {0.})
+            self.assertFalse(pause.is_paused)
+            self.assertIn("CANCEL_PRINT", host.chained)
+            self.assertIn("_STOP", host.chained)
 
             # После настоящей отмены тот же файл снова проверяется и читается.
             dispatch.run_script("M23 md5-first.gcode\nM24")
@@ -637,7 +635,7 @@ class ExecutionTest(MatrixCase):
             host.objects["gcode_macro _KAMP_Settings"].variables["fast"] = True
             dispatch.run_script("SAVE_ZMOD_DATA MESH_TEST=0 CLEAR=_CLEAR1 DISABLE_PRIMING=1")
             # В этом сценарии стенд моделирует уже распакованный первичный 3MF.
-            dispatch.run_script("SAVE_VARIABLE VARIABLE=check_md5 VALUE=2")
+            dispatch.run_script("SAVE_VARIABLE VARIABLE=check_md5 VALUE=1")
             start = "START_PRINT BED_TEMP=60 EXTRUDER_TEMP=210"
             calls.clear()
             fail_bed_wait = True

@@ -34,9 +34,9 @@ class Mutation:
 # Обратные изменения из реальных коммитов. Для удалённых блоков
 # используются эквивалентные старому поведению выражения.
 MUTATIONS = (
-    Mutation("md5_repeat_stale_one", "устаревшая предварительная проверка", "md5_repeat",
+    Mutation("md5_repeat_skip_3mf", "повторная печать G-code", "md5_repeat",
              "AD5M-switch", False, "gcode_macro _START_PRINT",
-             "{% if force_md5 == 1 and (check_md5 == 0 or ('3mf_print/' in filename and check_md5 != 2)) %}", "{% if force_md5 == 1 and check_md5 == 0 %}", "md5.repeat"),
+             "{% if 'unzip/' not in filename %}", "{% if '3mf_print/' not in filename and 'unzip/' not in filename %}", "md5.repeat"),
     Mutation("ifs_cycle_restore_z_missing", "zmod#895 / полный цикл", "ifs_cycle",
              "AD5X", False, "gcode_macro _RESTORE_POSITION_AFTER_FILAMENT_CHANGE",
              "G1 Z{restore_z} F30000", "", "ifs.cycle_xyz"),
@@ -455,9 +455,12 @@ class HistoricalTest(MatrixCase):
 
     def check_md5_repeat(self, m):
         m.printer["virtual_sdcard"]["file_path"] = "3mf_print/model.gcode"
-        m.variables.update(force_md5=1, check_md5=1)
+        m.variables.update(force_md5=1, check_md5=0)
         self.require("CHECK_MD5 DELETE=True" in m.render("_START_PRINT"),
-                     "md5.repeat", "Устаревший флаг отключил повторную проверку")
+                     "md5.repeat", "Повторная печать не проверяется")
+        m.variables["check_md5"] = 1
+        self.require("CHECK_MD5 DELETE=True" not in m.render("_START_PRINT"),
+                     "md5.repeat", "Повторно проверен уже проверенный файл")
 
     def check_md5_default(self, m):
         self.require(m.render("_CHECK_START_PRINT", FILENAME="test.gcode") ==
