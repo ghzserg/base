@@ -847,7 +847,13 @@ class ExecutionTest(MatrixCase):
         toolhead = host.lookup_object("toolhead")
         toolhead.get_last_move_time = reactor.monotonic
         host.objects["toolhead"] = toolhead
-        heater_module = load_module(directory, "extras/heaters.py")
+        if self.profile.repo == "z_c5pro":
+            package = ModuleType("_cancel_c5_heaters")
+            package.__path__ = [str(directory / "extras")]
+            with patch.dict(sys.modules, {package.__name__: package}):
+                heater_module = importlib.import_module(package.__name__ + ".heaters")
+        else:
+            heater_module = load_module(directory, "extras/heaters.py")
         actual = heater_module.PrinterHeaters.__new__(heater_module.PrinterHeaters)
         actual.printer = host
         actual.reactor = reactor
