@@ -98,7 +98,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper
-        ref: main
+        ref: zmod-cancel-ad5m
         path: .test-deps/zmod_klipper
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -108,6 +108,7 @@ runs:
           /klippy/gcode.py
           /klippy/reactor.py
           /klippy/extras/gcode_macro.py
+          /klippy/extras/heaters.py
           /klippy/extras/gcode_arcs.py
           /klippy/extras/gcode_move.py
           /klippy/extras/save_variables.py
