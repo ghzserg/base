@@ -137,6 +137,11 @@ runs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: |
+          /klippy/extras/heaters.py
+          /klippy/extras/probe.py
+          /klippy/extras/manual_probe.py
+          /klippy/extras/bed_mesh.py
+          /klippy/pins.py
           /klippy/chelper/
           /klippy/configfile.py
           /klippy/gcode.py
