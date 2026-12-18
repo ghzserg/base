@@ -33,8 +33,8 @@ class ExecutionTest(MatrixCase):
                                          "load_zoffset": 0}))
 
     def runTest(self, mutation=None):
-        if self.scenario == "cancel_lifecycle" and (self.screen or not self.new):
-            self.skipTest("CANCEL проверяется на новом Klipper без родного экрана")
+        if self.scenario == "cancel_lifecycle" and not self.new:
+            self.skipTest("CANCEL проверяется на новом Klipper")
         if self.scenario == "sd_control" and self.screen:
             self.skipTest("Управление печатью с родным экраном зависит от внешнего процесса Flashforge")
         if self.scenario == "sd_lifecycle" and (self.profile.repo != "z_ff5m" or self.screen):
@@ -737,6 +737,14 @@ class ExecutionTest(MatrixCase):
 
         def scenario(eventtime):
             try:
+                if self.screen:
+                    self.check_cancel_request(host, dispatch, mod, sd, stats, pause, reactor,
+                                              mutex, file, marks, calls, heaters, module,
+                                              directory, wait_for)
+                    self.check_cancel_mesh(host, dispatch, reactor, mutex, marks,
+                                           directory, wait_for)
+                    finished.append(True)
+                    return
                 # Один command_error проходит через оба уровня, хвосты
                 # обоих скриптов не выполняются, mutex освобождается.
                 with self.expect_command_error(host.command_error, reason):
