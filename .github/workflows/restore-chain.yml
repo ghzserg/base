@@ -51,9 +51,9 @@ jobs:
           }
           C
           gcc -I console_log /tmp/snapshot.c console_log/cJSON.c -pthread -lm -o /tmp/snapshot
-          python3 - <<'PY'
+          cat > /tmp/restore-contract.py <<'PY'
           import json, os, pathlib, socket, subprocess, tempfile, time
-          binary = pathlib.Path("restore_gcode/restore_gcode").resolve()
+          binary = pathlib.Path(os.environ.get("RESTORE_BINARY", "restore_gcode/restore_gcode")).resolve()
           c5 = os.environ["RESTORE_BRANCH"] == "c5pro"
           with tempfile.TemporaryDirectory() as directory:
               root = pathlib.Path(directory)
@@ -171,7 +171,8 @@ jobs:
                                       request = json.loads(payload)
                                       assert request["method"] == "gcode/script"
                                       lines = request["params"]["script"].splitlines()
-                                      assert lines.index("M23 test.gcode") < lines.index("M26 S3") < lines.index("M24")
+                                      assert all(command in lines for command in ("M23 test.gcode", "M26 S3", "M24")), "restore.commands"
+                                      assert lines.index("M23 test.gcode") < lines.index("M26 S3") < lines.index("M24"), "restore.order"
                                       assert lines.index("G1 X10.000 F6000") < lines.index("G1 Y20.000 F6000") < lines.index("G1 Z30.000 F6000") < lines.index("M24")
                                       if c5:
                                           height = 30 + offset if legacy else 51
@@ -194,6 +195,25 @@ jobs:
                                       proc.wait()
                                   os.unlink(address)
           PY
+          python3 /tmp/restore-contract.py
+          # Мутируем исходник, пересобираем и запускаем тот же контракт.
+          cp restore_gcode/restore_gcode.c /tmp/restore-original.c
+          for mutation in no_resume wrong_seek; do
+            cp /tmp/restore-original.c restore_gcode/restore_gcode.c
+            case "$mutation" in
+              no_resume) sed -i 's/SEND_CMD("M24");/SEND_CMD("M400");/' restore_gcode/restore_gcode.c ;;
+              wrong_seek) sed -i 's/"M26 S%ld"/"M26 S0 ;%ld"/' restore_gcode/restore_gcode.c ;;
+            esac
+            ! cmp -s /tmp/restore-original.c restore_gcode/restore_gcode.c
+            make -C restore_gcode CC=gcc
+            if python3 /tmp/restore-contract.py > /tmp/restore-mutation.log 2>&1; then
+              echo "Выжила мутация $mutation"
+              exit 1
+            fi
+            cat /tmp/restore-mutation.log
+            grep -q 'AssertionError: restore.commands' /tmp/restore-mutation.log
+          done
+          cp /tmp/restore-original.c restore_gcode/restore_gcode.c
       - name: Исполнение скрипта диспетчером Klipper
         env:
           ZMOD_GENERATOR_PYTHON: ${{ steps.setup.outputs.generator-python }}
