@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from harness import MatrixCase
+from motion_model import MotionModel
 
 
 class RestoreTest(MatrixCase):
@@ -91,10 +92,34 @@ class RestoreTest(MatrixCase):
             boundaries.update(("_WAIT_TEMP", "M104", "G90", "G1", "M400",
                                "G28", "_DISABLE_SENSOR", "_T_IN"))
         for active in ((-1, 3) if c5 else (0,)):
+            m = self.macros()
+            p = m.printer
             p["zmod_color"]["active_tool_id"] = active
             p["toolhead"]["homed_axes"] = "z"
             p["gcode_move"]["gcode_position"]["z"] = 51.
-            trace = m.host.execute(script, boundaries=boundaries)
+            _, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
+            model = MotionModel(m, directory, (0., 0., 51., 0.))
+            motion_commands = {"G90", "G91", "G1", "G92", "M82", "M83", "M220", "M221"}
+            real_boundaries = boundaries - motion_commands
+            dispatch = m.host.dispatch
+            offset_command = "_SET_GCODE_OFFSET_FAST"
+            if offset_command in real_boundaries:
+                real_boundaries.remove(offset_command)
+                dispatch.ready_gcode_handlers[offset_command] = model.gcode_move.cmd_SET_GCODE_OFFSET
+            trace = m.host.execute(script, boundaries=real_boundaries)
+            position = model.gcode_move.get_status()["gcode_position"]
+            for actual, expected in zip(position[:3], (10., 20., 30.)):
+                self.assertAlmostEqual(actual, expected)
+            self.assertTrue(model.moves)
+            if c5:
+                self.assertTrue(all(pos[2] >= 51. for pos, _ in model.moves[:-1]))
+            for failure in ("M23", "M26"):
+                def fail(gcmd):
+                    raise gcmd.error("Ошибка восстановления")
+                dispatch.ready_gcode_handlers[failure] = fail
+                with self.assertRaises(m.host.command_error):
+                    m.host.execute(script, boundaries=real_boundaries - {failure})
+                self.assertNotIn("M24", [name for _, name, _ in m.host.trace])
             names = [name for _, name, _ in trace]
             self.assertLess(names.index("M23"), names.index("M26"))
             self.assertLess(names.index("M26"), names.index("M24"))
