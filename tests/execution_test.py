@@ -1121,7 +1121,8 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(stats.state, "cancelled")
             self.assertIsNone(sd.current_file)
 
-        if self.profile.repo == "z_ad5x":
+        # Смена IFS с родным экраном требует отдельной аппаратной проверки.
+        if self.profile.repo == "z_ad5x" and not self.screen:
             # Реальный перехват T-команды и макрос смены; вместо физической
             # операции IFS ждём нагрев. Отдельно проверяем ожидание ответа IFS.
             def request_ifs(eventtime):
