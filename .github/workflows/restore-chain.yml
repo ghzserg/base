@@ -47,6 +47,10 @@ jobs:
                            bed_target=0, extruder_target=0, fan_speed=0,
                            extrude_factor=1, speed_factor=1, bed_mesh_profile="",
                            excluded_objects=[])
+              if c5:
+                  state.update(extruder1_target=0, extruder2_target=0,
+                               extruder3_target=0, chamber_fan_speed=0,
+                               chamber_cool_fan_speed=0)
               for offset in (0, 0.25):
                   for legacy in (True, False):
                       state["gcode_offset"] = dict(x_offset=offset, y_offset=offset, z_offset=offset)
