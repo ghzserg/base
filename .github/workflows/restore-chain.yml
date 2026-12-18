@@ -199,4 +199,8 @@ jobs:
           ZMOD_GENERATOR_PYTHON: ${{ steps.setup.outputs.generator-python }}
           ZMOD_RESTORE_SCRIPT: ${{ github.workspace }}/restore-script.gcode
           ZMOD_RESTORE_FAMILY: ${{ matrix.restore }}
-        run: python tests/test_regression.py --full restore
+        run: |
+          python tests/test_regression.py --full restore
+          if [ "$ZMOD_RESTORE_FAMILY" = c5pro ]; then
+            python tests/test_regression.py --full c5_sd_lifecycle
+          fi
