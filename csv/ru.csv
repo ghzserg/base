@@ -498,4 +498,3 @@ Clear the X and Y offsets;Сбросьте смещение по X и Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Точки считаются слева направо. Умножьте номер первой чистой точки на
 Cancel the current operation;Отменить текущую операцию
 Switch to Z-Mod Klipper to use CANCEL;Для использования CANCEL перейдите на Klipper Z-Mod
-Disable the native screen to use CANCEL;Для использования CANCEL отключите родной экран

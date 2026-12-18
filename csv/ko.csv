@@ -501,4 +501,3 @@ Clear the X and Y offsets;X 및 Y 오프셋을 초기화하세요
 Dots are numbered from left to right. Multiply the first clean dot number by;점은 왼쪽부터 셉니다. 새 색상만 남은 첫 번째 점의 번호 ×
 Cancel the current operation;현재 작업 취소
 Switch to Z-Mod Klipper to use CANCEL;CANCEL을 사용하려면 Z-Mod Klipper로 전환하세요
-Disable the native screen to use CANCEL;CANCEL을 사용하려면 기본 화면을 비활성화하세요

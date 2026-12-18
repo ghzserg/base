@@ -499,4 +499,3 @@ Clear the X and Y offsets;Clear the X and Y offsets
 Dots are numbered from left to right. Multiply the first clean dot number by;Dots are numbered from left to right. Multiply the first clean dot number by
 Cancel the current operation;Cancel the current operation
 Switch to Z-Mod Klipper to use CANCEL;Switch to Z-Mod Klipper to use CANCEL
-Disable the native screen to use CANCEL;Disable the native screen to use CANCEL

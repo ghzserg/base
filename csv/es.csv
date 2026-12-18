@@ -501,4 +501,3 @@ Clear the X and Y offsets;Restablece los desplazamientos de X e Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Los puntos se cuentan de izquierda a derecha. Multiplica el número del primer punto de color puro por
 Cancel the current operation;Cancelar la operación actual
 Switch to Z-Mod Klipper to use CANCEL;Cambie a Klipper Z-Mod para usar CANCEL
-Disable the native screen to use CANCEL;Desactive la pantalla original para usar CANCEL

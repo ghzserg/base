@@ -501,4 +501,3 @@ Clear the X and Y offsets;X ve Y ofsetlerini sıfırlayın
 Dots are numbered from left to right. Multiply the first clean dot number by;Noktalar soldan sağa sayılır. Yalnızca yeni rengin göründüğü ilk noktanın numarası ×
 Cancel the current operation;Geçerli işlemi iptal et
 Switch to Z-Mod Klipper to use CANCEL;CANCEL kullanmak için Z-Mod Klipper’a geçin
-Disable the native screen to use CANCEL;CANCEL kullanmak için orijinal ekranı devre dışı bırakın

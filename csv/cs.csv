@@ -501,4 +501,3 @@ Clear the X and Y offsets;Vynulujte posuny os X a Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Body se počítají zleva doprava. Číslo prvního bodu s čistou barvou vynásobte hodnotou
 Cancel the current operation;Zrušit aktuální operaci
 Switch to Z-Mod Klipper to use CANCEL;Pro použití CANCEL přejděte na Z-Mod Klipper
-Disable the native screen to use CANCEL;Pro použití CANCEL vypněte původní displej

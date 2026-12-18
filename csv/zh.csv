@@ -501,4 +501,3 @@ Clear the X and Y offsets;请清除 X 和 Y 偏移
 Dots are numbered from left to right. Multiply the first clean dot number by;从左到右数点。第一个完全变为新颜色的点的序号 ×
 Cancel the current operation;取消当前操作
 Switch to Z-Mod Klipper to use CANCEL;要使用 CANCEL，请切换到 Z-Mod Klipper
-Disable the native screen to use CANCEL;要使用 CANCEL，请禁用原厂屏幕

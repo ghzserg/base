@@ -500,4 +500,3 @@ Clear the X and Y offsets;X- und Y-Versatz zurücksetzen
 Dots are numbered from left to right. Multiply the first clean dot number by;Die Punkte werden von links nach rechts gezählt. Nummer des ersten Punkts mit reiner Farbe ×
 Cancel the current operation;Aktuellen Vorgang abbrechen
 Switch to Z-Mod Klipper to use CANCEL;Wechseln Sie zu Z-Mod Klipper, um CANCEL zu verwenden
-Disable the native screen to use CANCEL;Deaktivieren Sie den Originalbildschirm, um CANCEL zu verwenden
