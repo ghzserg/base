@@ -315,6 +315,7 @@ class IfsLifecycleTest(MatrixCase):
                 variables = native.with_name("variables.cfg")
                 seed_variables(tree, variables, self.save_variables)
                 load_persistent_state(m, tree, directory, variables, self.new)
+                dispatch._handle_ready()
                 host.objects["zmod"]._handle_ready()
                 if afc_enabled:
                     mapping.write_text("[1, 2, 3, 4]")

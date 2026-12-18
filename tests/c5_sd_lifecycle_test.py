@@ -194,6 +194,7 @@ class C5SdLifecycleTest(MatrixCase):
             variables = work / "variables.cfg"
             seed_variables(tree, variables, self.save_variables)
             load_persistent_state(m, tree, directory, variables, self.new)
+            dispatch._handle_ready()
             host.objects["zmod"]._handle_ready()
             settings["virtual_sdcard"] = {"path": str(work) + "/"}
             settings.update({section.lower(): settings.get(section.lower(), {})

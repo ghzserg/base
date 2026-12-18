@@ -33,8 +33,8 @@ class ExecutionTest(MatrixCase):
                                          "load_zoffset": 0}))
 
     def runTest(self, mutation=None):
-        if self.scenario == "cancel_lifecycle" and (self.screen or not self.new):
-            self.skipTest("CANCEL проверяется на новом Klipper без родного экрана")
+        if self.scenario == "cancel_lifecycle" and not self.new:
+            self.skipTest("CANCEL проверяется на новом Klipper")
         if self.scenario == "sd_control" and self.screen:
             self.skipTest("Управление печатью с родным экраном зависит от внешнего процесса Flashforge")
         if self.scenario == "sd_lifecycle" and (self.profile.repo != "z_ff5m" or self.screen):
@@ -231,6 +231,28 @@ class ExecutionTest(MatrixCase):
         duration = (1. if screen else 4.) if self.profile.repo == "z_c5pro" else 10.
         clock, timers = boot_printer(m, directory, variables_file.with_name("native.json"),
                                     zmod_module, hardware, duration)
+        if self.scenario == "default":
+            # Проверяем регистрацию после реального klippy:ready во всех режимах.
+            mod = host.objects["zmod"]
+            self.assertIn("CANCEL", dispatch.ready_gcode_handlers)
+            responses = []
+            dispatch.register_output_handler(responses.append)
+            if self.new:
+                self.assertTrue(dispatch.cancel_enabled)
+                with patch.object(dispatch, "request_cancel") as request:
+                    dispatch.run_script("CANCEL")
+                    request.assert_called_once_with()
+            else:
+                command = ("SAVE_ZMOD_DATA KLIPPER_C5=1" if mod.c5pro
+                           else "UPDATE_MCU FORCE=new")
+                for lang, expected in (
+                        ("ru", f"Используйте {command} для перехода на новый Klipper и использования CANCEL."),
+                        ("en", f"Use {command} to switch to the new Klipper and enable CANCEL."),
+                        ("de", f"Use {command} to switch to the new Klipper and enable CANCEL.")):
+                    with patch.object(mod, "lang", lang):
+                        responses.clear()
+                        dispatch.run_script("CANCEL")
+                        self.assertTrue(any(expected in msg for msg in responses), responses)
         if self.scenario == "cancel_lifecycle":
             # Инициализация остаётся виртуальной, но ожидание mutex и SD
             # выполняет настоящий reactor соответствующего Klipper.
@@ -715,6 +737,14 @@ class ExecutionTest(MatrixCase):
 
         def scenario(eventtime):
             try:
+                if self.screen:
+                    self.check_cancel_request(host, dispatch, mod, sd, stats, pause, reactor,
+                                              mutex, file, marks, calls, heaters, module,
+                                              directory, wait_for)
+                    self.check_cancel_mesh(host, dispatch, reactor, mutex, marks,
+                                           directory, wait_for)
+                    finished.append(True)
+                    return
                 # Один command_error проходит через оба уровня, хвосты
                 # обоих скриптов не выполняются, mutex освобождается.
                 with self.expect_command_error(host.command_error, reason):
@@ -1091,7 +1121,8 @@ class ExecutionTest(MatrixCase):
             self.assertEqual(stats.state, "cancelled")
             self.assertIsNone(sd.current_file)
 
-        if self.profile.repo == "z_ad5x":
+        # Смена IFS с родным экраном требует отдельной аппаратной проверки.
+        if self.profile.repo == "z_ad5x" and not self.screen:
             # Реальный перехват T-команды и макрос смены; вместо физической
             # операции IFS ждём нагрев. Отдельно проверяем ожидание ответа IFS.
             def request_ifs(eventtime):
