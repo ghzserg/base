@@ -14,6 +14,9 @@ jobs:
             restore: c5pro
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/regression-setup
+        id: setup
+      - uses: actions/checkout@v4
         with:
           repository: ghzserg/console_log
           ref: ${{ matrix.console }}
@@ -177,6 +180,8 @@ jobs:
                                       else:
                                           assert "G28" in lines
                                           assert not any(line.startswith("SET_KINEMATIC_POSITION") for line in lines)
+                                      if mode == "ok" and not legacy and offset == 0.25:
+                                          pathlib.Path("restore-script.gcode").write_text(request["params"]["script"])
                                       if mode != "disconnect":
                                           reply = dict(id=request["id"])
                                           reply.update(result={} ) if mode == "ok" else reply.update(error={"message": "test"})
@@ -189,3 +194,9 @@ jobs:
                                       proc.wait()
                                   os.unlink(address)
           PY
+      - name: Исполнение скрипта диспетчером Klipper
+        env:
+          ZMOD_GENERATOR_PYTHON: ${{ steps.setup.outputs.generator-python }}
+          ZMOD_RESTORE_SCRIPT: ${{ github.workspace }}/restore-script.gcode
+          ZMOD_RESTORE_FAMILY: ${{ matrix.restore }}
+        run: python tests/test_regression.py --full restore
