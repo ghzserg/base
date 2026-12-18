@@ -217,7 +217,7 @@ class KlipperHost:
                 dispatch.run_script(script)
         finally:
             for section, macro in self.objects.items():
-                if section.startswith("gcode_macro "):
+                if section.startswith("gcode_macro ") and hasattr(macro, "variables"):
                     self.status[section] = macro.variables
         return self.trace
 

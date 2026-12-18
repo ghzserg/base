@@ -48,3 +48,24 @@ class RestoreTest(MatrixCase):
                 "SDCARD_SET_CHANNEL CHANNEL=98",
                 "GET_ZCOLOR SILENT=1"] if client["ad5x"] else
                 ["_ENABLE_SENSOR"] if client["c5pro"] and not self.screen else [])
+
+        if self.profile.repo == "z_c5pro" and not self.screen:
+            p["toolhead"]["homed_axes"] = "z"
+            p["gcode_move"]["gcode_position"]["z"] = 30.0
+            for active in range(-1, 4):
+                p["zmod_color"]["active_tool_id"] = active
+                for target in range(4):
+                    with self.subTest(active=active, target=target):
+                        expected = [
+                            f"_WAIT_TEMP T={active} EXTRUDER_TEMP=200 BED_TEMP=0 FROM=_PREPARE_RESTORE_TEMP",
+                            f"M104 T{active} S120"] if active >= 0 else []
+                        expected += ["G90", "G1 Z35.0 F600", "M400", "G28 X Y",
+                                     "_DISABLE_SENSOR", f"_T_IN T={target}"]
+                        self.assertEqual(m.render("_PREPARE_RESTORE_TEMP", T=target), expected)
+                        if active == target:
+                            self.assertEqual(m.render("_PREPARE_RESTORE_TEMP"), expected)
+            p["zmod_color"]["active_tool_id"] = 2
+            p["gcode_move"]["gcode_position"]["z"] = 253.0
+            self.assertEqual(m.render("_PREPARE_RESTORE_TEMP", T=1), [
+                "_WAIT_TEMP T=2 EXTRUDER_TEMP=200 BED_TEMP=0 FROM=_PREPARE_RESTORE_TEMP",
+                "M104 T2 S120", "G90", "G28 X Y", "_DISABLE_SENSOR", "_T_IN T=1"])
