@@ -1,0 +1,102 @@
+name: ZRESTORE C
+on:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - console: main
+            restore: main
+          - console: c5
+            restore: c5pro
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/console_log
+          ref: ${{ matrix.console }}
+          path: console_log
+      - uses: actions/checkout@v4
+        with:
+          repository: ghzserg/restore_gcode
+          ref: ${{ matrix.restore }}
+          path: restore_gcode
+      - run: make -C console_log CC=gcc && make -C restore_gcode CC=gcc
+      - name: Проверка протокола восстановления
+        env:
+          RESTORE_BRANCH: ${{ matrix.restore }}
+        run: |
+          # Отключаем только daemon(), чтобы проверить код завершения процесса.
+          printf 'int daemon(int a, int b) { return 0; }\n' > /tmp/foreground.c
+          gcc -shared -fPIC /tmp/foreground.c -o /tmp/foreground.so
+          python3 - <<'PY'
+          import json, os, pathlib, socket, subprocess, tempfile
+          binary = pathlib.Path("restore_gcode/restore_gcode").resolve()
+          c5 = os.environ["RESTORE_BRANCH"] == "c5pro"
+          with tempfile.TemporaryDirectory() as directory:
+              root = pathlib.Path(directory)
+              gcode = root / "test.gcode"
+              gcode.write_text("G90\nG1 X10\nG1 X20\n")
+              state = dict(position=[10, 20, 30, 4], absolute_coords=True,
+                           e_mode="absolute", pressure_advance=dict(value=0, smooth_time=0),
+                           retract_params=dict(retract_length=0, retract_speed=0,
+                                               unretract_length=0, unretract_speed=0),
+                           file_params=dict(file_path=str(gcode), file_position=5),
+                           bed_target=0, extruder_target=0, fan_speed=0,
+                           extrude_factor=1, speed_factor=1, bed_mesh_profile="",
+                           excluded_objects=[])
+              for offset in (0, 0.25):
+                  for legacy in (True, False):
+                      state["gcode_offset"] = dict(x_offset=offset, y_offset=offset, z_offset=offset)
+                      if legacy:
+                          state.pop("pause_z", None)
+                          state.pop("print_extruder", None)
+                      else:
+                          state.update(pause_z=42, print_extruder=2)
+                      saved = root / "state.json"
+                      saved.write_text(json.dumps(state))
+                      for mode in ("ok", "error", "disconnect"):
+                          address = str(root / "uds")
+                          with socket.socket(socket.AF_UNIX) as server:
+                              server.bind(address)
+                              server.listen()
+                              server.settimeout(10)
+                              proc = subprocess.Popen([str(binary), str(saved), address, directory + "/"],
+                                                      env=dict(os.environ, LD_PRELOAD="/tmp/foreground.so"))
+                              try:
+                                  conn, _ = server.accept()
+                                  with conn:
+                                      conn.settimeout(10)
+                                      data = b""
+                                      while b"\x03" not in data:
+                                          chunk = conn.recv(65536)
+                                          assert chunk, "Неполный запрос"
+                                          data += chunk
+                                      payload, tail = data.split(b"\x03", 1)
+                                      assert not tail
+                                      request = json.loads(payload)
+                                      assert request["method"] == "gcode/script"
+                                      lines = request["params"]["script"].splitlines()
+                                      assert lines.index("M23 test.gcode") < lines.index("M26 S3") < lines.index("M24")
+                                      assert lines.index("G1 X10.000 F6000") < lines.index("G1 Y20.000 F6000") < lines.index("G1 Z30.000 F6000") < lines.index("M24")
+                                      if c5:
+                                          height = 30 + offset if legacy else 42
+                                          assert f"SET_KINEMATIC_POSITION Z={height:.3f}" in lines
+                                          assert ("_PREPARE_RESTORE_TEMP" if legacy else "_PREPARE_RESTORE_TEMP T=2") in lines
+                                      else:
+                                          assert "G28" in lines
+                                          assert not any(line.startswith("SET_KINEMATIC_POSITION") for line in lines)
+                                      if mode != "disconnect":
+                                          reply = dict(id=request["id"])
+                                          reply.update(result={} ) if mode == "ok" else reply.update(error={"message": "test"})
+                                          conn.sendall(json.dumps(reply).encode() + b"\x03")
+                                          assert conn.recv(1) == b"", "Повторный запрос"
+                                  assert proc.wait(timeout=10) == (0 if mode == "ok" else 1)
+                              finally:
+                                  if proc.poll() is None:
+                                      proc.kill()
+                                      proc.wait()
+                                  os.unlink(address)
+          PY
