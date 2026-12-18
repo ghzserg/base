@@ -365,7 +365,7 @@ class IfsLifecycleTest(MatrixCase):
             # только на время host.execute.
             counts = []
             for section, macro in host.objects.items():
-                if section.startswith("gcode_macro "):
+                if section.startswith("gcode_macro ") and hasattr(macro, "template"):
                     def record(context, action=macro.template.run_gcode_from_command, alias=macro.alias):
                         counts.append(alias)
                         action(context)
