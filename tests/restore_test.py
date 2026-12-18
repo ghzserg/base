@@ -1,4 +1,7 @@
 """Восстановление печати: проверка диалогов, блокировки и карты."""
+import os
+from pathlib import Path
+
 from harness import MatrixCase
 
 
@@ -69,3 +72,32 @@ class RestoreTest(MatrixCase):
             self.assertEqual(m.render("_PREPARE_RESTORE_TEMP", T=1), [
                 "_WAIT_TEMP T=2 EXTRUDER_TEMP=200 BED_TEMP=0 FROM=_PREPARE_RESTORE_TEMP",
                 "M104 T2 S120", "G90", "G28 X Y", "_DISABLE_SENSOR", "_T_IN T=1"])
+
+        script_path = os.environ.get("ZMOD_RESTORE_SCRIPT")
+        family = os.environ.get("ZMOD_RESTORE_FAMILY")
+        if not script_path or self.screen or not self.new:
+            return
+        c5 = self.profile.repo == "z_c5pro"
+        if c5 != (family == "c5pro"):
+            return
+        script = Path(script_path).read_text()
+        # Реальный диспетчер Klipper; исполнительные команды на границе
+        # оборудования регистрируются как заглушки, а не исполняются на MCU.
+        commands = [line.split()[0].upper() for line in script.splitlines()
+                    if line.strip() and not line.lstrip().startswith(";")]
+        boundaries = set(commands)
+        if c5:
+            boundaries.remove("_PREPARE_RESTORE_TEMP")
+            boundaries.update(("_WAIT_TEMP", "M104", "G90", "G1", "M400",
+                               "G28", "_DISABLE_SENSOR", "_T_IN"))
+        for active in ((-1, 3) if c5 else (0,)):
+            p["zmod_color"]["active_tool_id"] = active
+            p["toolhead"]["homed_axes"] = "z"
+            p["gcode_move"]["gcode_position"]["z"] = 51.
+            trace = m.host.execute(script, boundaries=boundaries)
+            names = [name for _, name, _ in trace]
+            self.assertLess(names.index("M23"), names.index("M26"))
+            self.assertLess(names.index("M26"), names.index("M24"))
+            if c5:
+                self.assertIn(("boundary", "_T_IN", "_T_IN T=2"), trace)
+                self.assertLess(names.index("_T_IN"), names.index("M24"))
