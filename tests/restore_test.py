@@ -123,8 +123,11 @@ class RestoreTest(MatrixCase):
                 def fail(gcmd):
                     raise gcmd.error("Ошибка восстановления")
                 dispatch.ready_gcode_handlers[failure] = fail
-                with self.assertRaises(m.host.command_error):
-                    m.host.execute(script, boundaries=real_boundaries - {failure})
+                with self.assertLogs(level="WARNING") as logs:
+                    with self.assertRaisesRegex(m.host.command_error, "Ошибка восстановления"):
+                        m.host.execute(script, boundaries=real_boundaries - {failure})
+                self.assertTrue(all(record.getMessage() == "Ошибка восстановления"
+                                    for record in logs.records))
                 self.assertNotIn("M24", [name for _, name, _ in m.host.trace])
             names = [name for _, name, _ in trace]
             self.assertLess(names.index("M23"), names.index("M26"))
