@@ -105,7 +105,13 @@ class RestoreTest(MatrixCase):
             offset_command = "_SET_GCODE_OFFSET_FAST"
             if offset_command in real_boundaries:
                 real_boundaries.remove(offset_command)
-                dispatch.ready_gcode_handlers[offset_command] = model.gcode_move.cmd_SET_GCODE_OFFSET
+                def restore_offset(gcmd):
+                    params = dict(item.split("=", 1) for item in
+                                  gcmd.get_commandline().split()[1:])
+                    parsed = dispatch.create_gcode_command(
+                        "SET_GCODE_OFFSET", gcmd.get_commandline(), params)
+                    model.gcode_move.cmd_SET_GCODE_OFFSET(parsed)
+                dispatch.ready_gcode_handlers[offset_command] = restore_offset
             trace = m.host.execute(script, boundaries=real_boundaries)
             position = model.gcode_move.get_status()["gcode_position"]
             for actual, expected in zip(position[:3], (10., 20., 30.)):
