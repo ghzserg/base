@@ -49,7 +49,7 @@ jobs:
           C
           gcc -I console_log /tmp/snapshot.c console_log/cJSON.c -pthread -lm -o /tmp/snapshot
           python3 - <<'PY'
-          import json, os, pathlib, socket, subprocess, tempfile
+          import json, os, pathlib, socket, subprocess, tempfile, time
           binary = pathlib.Path("restore_gcode/restore_gcode").resolve()
           c5 = os.environ["RESTORE_BRANCH"] == "c5pro"
           with tempfile.TemporaryDirectory() as directory:
@@ -86,6 +86,56 @@ jobs:
               if c5:
                   assert state["pause_z"] == 42
                   assert state["print_extruder"] == 2
+                  # Проверяем реальный цикл обработки ответов console_log.
+                  address = str(root / "console.sock")
+                  live = root / "live.json"
+                  logs = root / "logs"
+                  logs.mkdir()
+                  with socket.socket(socket.AF_UNIX) as server:
+                      server.bind(address)
+                      server.listen()
+                      server.settimeout(15)
+                      proc = subprocess.Popen([
+                          str(pathlib.Path("console_log/console_log").resolve()),
+                          "-f", "--socket", address, "--log", str(logs) + "/",
+                          "--save-json", str(live)])
+                      try:
+                          conn, _ = server.accept()
+                          with conn:
+                              conn.settimeout(15)
+                              def send(message):
+                                  conn.sendall(json.dumps(message).encode() + b"\x03")
+                              def wait_snapshot(height):
+                                  deadline = time.monotonic() + 10
+                                  while time.monotonic() < deadline:
+                                      try:
+                                          snapshot = json.loads(live.read_text())
+                                          if snapshot.get("pause_z") == height:
+                                              return snapshot
+                                      except (FileNotFoundError, json.JSONDecodeError):
+                                          pass
+                                      time.sleep(0.05)
+                                  raise AssertionError(f"Нет снимка с pause_z={height}")
+                              send({"params": {"status": {"print_stats": {"state": "printing"}}}})
+                              status["print_stats"] = {"state": "printing"}
+                              send({"result": {"status": status}})
+                              before = wait_snapshot(42)
+                              send({"params": {"status": {"print_stats": {"state": "paused"}}}})
+                              status["print_stats"]["state"] = "paused"
+                              status["gcode_move"]["gcode_position"] = [90, 80, 70, 6]
+                              status["gcode_move"]["homing_origin"] = [1, 2, 3]
+                              status["virtual_sdcard"]["file_position"] = 12
+                              for tool, height in ((-1, 47), (3, 51)):
+                                  status["zmod_color"]["active_tool_id"] = tool
+                                  status["toolhead"]["position"][2] = height
+                                  send({"result": {"status": status}})
+                                  after = wait_snapshot(height)
+                                  assert after == dict(before, pause_z=height)
+                      finally:
+                          proc.terminate()
+                          proc.wait(timeout=10)
+                  state = after
+                  assert state["print_extruder"] == 2
               for offset in (0, 0.25):
                   for legacy in (True, False):
                       state["gcode_offset"] = dict(x_offset=offset, y_offset=offset, z_offset=offset)
@@ -93,7 +143,7 @@ jobs:
                           state.pop("pause_z", None)
                           state.pop("print_extruder", None)
                       else:
-                          state.update(pause_z=42, print_extruder=2)
+                          state.update(pause_z=51 if c5 else 42, print_extruder=2)
                       saved = root / "state.json"
                       saved.write_text(json.dumps(state))
                       for mode in ("ok", "error", "disconnect"):
@@ -121,7 +171,7 @@ jobs:
                                       assert lines.index("M23 test.gcode") < lines.index("M26 S3") < lines.index("M24")
                                       assert lines.index("G1 X10.000 F6000") < lines.index("G1 Y20.000 F6000") < lines.index("G1 Z30.000 F6000") < lines.index("M24")
                                       if c5:
-                                          height = 30 + offset if legacy else 42
+                                          height = 30 + offset if legacy else 51
                                           assert f"SET_KINEMATIC_POSITION Z={height:.3f}" in lines
                                           assert ("_PREPARE_RESTORE_TEMP" if legacy else "_PREPARE_RESTORE_TEMP T=2") in lines
                                       else:
