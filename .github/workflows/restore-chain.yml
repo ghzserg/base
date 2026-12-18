@@ -31,6 +31,23 @@ jobs:
           # Отключаем только daemon(), чтобы проверить код завершения процесса.
           printf 'int daemon(int a, int b) { return 0; }\n' > /tmp/foreground.c
           gcc -shared -fPIC /tmp/foreground.c -o /tmp/foreground.so
+          cat > /tmp/snapshot.c <<'C'
+          #define main console_main
+          #include "klipper_client.c"
+          #undef main
+          int main(int argc, char **argv) {
+              if (argc != 2) return 1;
+              char input[16384];
+              size_t n = fread(input, 1, sizeof(input)-1, stdin);
+              input[n] = 0;
+              cJSON *status = cJSON_Parse(input);
+              if (!status) return 1;
+              create_result(status, stderr, argv[1]);
+              cJSON_Delete(status);
+              return 0;
+          }
+          C
+          gcc -I console_log /tmp/snapshot.c console_log/cJSON.c -pthread -lm -o /tmp/snapshot
           python3 - <<'PY'
           import json, os, pathlib, socket, subprocess, tempfile
           binary = pathlib.Path("restore_gcode/restore_gcode").resolve()
@@ -39,18 +56,36 @@ jobs:
               root = pathlib.Path(directory)
               gcode = root / "test.gcode"
               gcode.write_text("G90\nG1 X10\nG1 X20\n")
-              state = dict(position=[10, 20, 30, 4], absolute_coords=True,
-                           e_mode="absolute", pressure_advance=dict(value=0, smooth_time=0),
-                           retract_params=dict(retract_length=0, retract_speed=0,
-                                               unretract_length=0, unretract_speed=0),
-                           file_params=dict(file_path=str(gcode), file_position=5),
-                           bed_target=0, extruder_target=0, fan_speed=0,
-                           extrude_factor=1, speed_factor=1, bed_mesh_profile="",
-                           excluded_objects=[])
+              status = {
+                  "gcode_move": dict(gcode_position=[10, 20, 30, 4],
+                                     absolute_coordinates=True, absolute_extrude=True,
+                                     homing_origin=[0, 0, 0], extrude_factor=1, speed_factor=1),
+                  "extruder": dict(target=0, pressure_advance=0, smooth_time=0),
+                  "firmware_retraction": dict(retract_length=0, retract_speed=0,
+                                              unretract_extra_length=0, unretract_speed=0),
+                  "virtual_sdcard": dict(file_path=str(gcode), file_position=5),
+                  "heater_bed": dict(target=0),
+                  "fan": dict(speed=0),
+                  "fan_generic fanM106": dict(speed=0),
+                  "bed_mesh": dict(profile_name=""),
+                  "exclude_object": dict(excluded_objects=[]),
+                  "toolhead": dict(position=[10, 20, 42, 4]),
+                  "zmod_color": dict(active_tool_id=2),
+              }
               if c5:
-                  state.update(extruder1_target=0, extruder2_target=0,
-                               extruder3_target=0, chamber_fan_speed=0,
-                               chamber_cool_fan_speed=0)
+                  for tool in (1, 2, 3):
+                      status[f"extruder{tool}"] = dict(target=0)
+                  for fan in ("chamber_fan", "chamber_cool_fan"):
+                      status[f"fan_generic {fan}"] = dict(speed=0)
+              saved = root / "state.json"
+              subprocess.run(["/tmp/snapshot", str(saved)],
+                             input=json.dumps(status).encode(), check=True)
+              state = json.loads(saved.read_text())
+              assert state["position"] == [10, 20, 30, 4]
+              assert state["file_params"] == status["virtual_sdcard"]
+              if c5:
+                  assert state["pause_z"] == 42
+                  assert state["print_extruder"] == 2
               for offset in (0, 0.25):
                   for legacy in (True, False):
                       state["gcode_offset"] = dict(x_offset=offset, y_offset=offset, z_offset=offset)
