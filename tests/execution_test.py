@@ -231,6 +231,26 @@ class ExecutionTest(MatrixCase):
         duration = (1. if screen else 4.) if self.profile.repo == "z_c5pro" else 10.
         clock, timers = boot_printer(m, directory, variables_file.with_name("native.json"),
                                     zmod_module, hardware, duration)
+        if self.scenario == "default":
+            # Проверяем регистрацию после реального klippy:ready во всех режимах.
+            mod = host.objects["zmod"]
+            handler = dispatch.ready_gcode_handlers["CANCEL"]
+            if self.new:
+                self.assertTrue(dispatch.cancel_enabled)
+                self.assertEqual(handler, dispatch.cmd_CANCEL)
+            else:
+                self.assertEqual(handler, mod.cmd_CANCEL)
+                command = ("SAVE_ZMOD_DATA KLIPPER_C5=1" if mod.c5pro
+                           else "UPDATE_MCU FORCE=new")
+                for lang, expected in (
+                        ("ru", f"Используйте {command} для перехода на новый Klipper и использования CANCEL."),
+                        ("en", f"Use {command} to switch to the new Klipper and enable CANCEL."),
+                        ("de", f"Use {command} to switch to the new Klipper and enable CANCEL.")):
+                    with patch.object(mod, "lang", lang):
+                        responses = []
+                        gcmd = SimpleNamespace(respond_info=responses.append)
+                        handler(gcmd)
+                        self.assertEqual(responses, [expected])
         if self.scenario == "cancel_lifecycle":
             # Инициализация остаётся виртуальной, но ожидание mutex и SD
             # выполняет настоящий reactor соответствующего Klipper.
