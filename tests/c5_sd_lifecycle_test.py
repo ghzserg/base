@@ -331,7 +331,7 @@ class C5SdLifecycleTest(MatrixCase):
                     or getattr(callback.__self__, "alias", None) in aliases):
                 callback()
         for section, macro in host.objects.items():
-            if section.startswith("gcode_macro "):
+            if section.startswith("gcode_macro ") and hasattr(macro, "template"):
                 def record(context, action=macro.template.run_gcode_from_command, alias=macro.alias):
                     counts.append(alias)
                     action(context)
