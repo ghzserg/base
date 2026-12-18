@@ -119,7 +119,12 @@ class RestoreTest(MatrixCase):
             self.assertTrue(model.moves)
             if c5:
                 self.assertTrue(all(pos[2] >= 51. for pos, _ in model.moves[:-1]))
-            for failure in ("M23", "M26"):
+            failures = ["M23", "M26"]
+            if c5:
+                failures.extend(("_WAIT_TEMP", "G28", "_T_IN"))
+            for failure in failures:
+                if failure == "_WAIT_TEMP" and active == -1 and failure not in commands:
+                    continue
                 def fail(gcmd):
                     raise gcmd.error("Ошибка восстановления")
                 dispatch.ready_gcode_handlers[failure] = fail
@@ -130,6 +135,22 @@ class RestoreTest(MatrixCase):
                                     for record in logs.records))
                 self.assertNotIn("M24", [name for _, name, _ in m.host.trace])
             names = [name for _, name, _ in trace]
+            # Мутации последовательности C-генератора: проверяем, что
+            # контракт отвергает пропуск и перестановку критических команд.
+            def check_order(sequence):
+                self.assertLess(sequence.index("M23"), sequence.index("M26"))
+                self.assertLess(sequence.index("M26"), sequence.index("M24"))
+                if c5:
+                    self.assertLess(sequence.index("_T_IN"), sequence.index("M24"))
+            check_order(names)
+            for missing in ("M23", "M26", "M24") + (("_T_IN",) if c5 else ()):
+                with self.assertRaises((AssertionError, ValueError)):
+                    check_order([name for name in names if name != missing])
+            swapped = names.copy()
+            a, b = swapped.index("M26"), swapped.index("M24")
+            swapped[a], swapped[b] = swapped[b], swapped[a]
+            with self.assertRaises(AssertionError):
+                check_order(swapped)
             self.assertLess(names.index("M23"), names.index("M26"))
             self.assertLess(names.index("M26"), names.index("M24"))
             if c5:
