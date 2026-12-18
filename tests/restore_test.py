@@ -53,6 +53,7 @@ class RestoreTest(MatrixCase):
             p["toolhead"]["homed_axes"] = "z"
             p["gcode_move"]["gcode_position"]["z"] = 30.0
             for active in range(-1, 4):
+                p["zmod_color"]["active_tool_id"] = active
                 for target in range(4):
                     with self.subTest(active=active, target=target):
                         expected = [
