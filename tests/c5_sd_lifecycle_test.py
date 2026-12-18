@@ -3,6 +3,7 @@ import ast
 import importlib
 import json
 import logging
+import os
 import sys
 import tempfile
 from copy import deepcopy
@@ -343,6 +344,39 @@ class C5SdLifecycleTest(MatrixCase):
             # публикация в Moonraker не запускается в тестовом процессе.
             with patch.object(module.threading.Thread, "start", return_value=None):
                 color._handle_ready()
+
+        restore_path = os.environ.get("ZMOD_RESTORE_SCRIPT")
+        if (restore_path and os.environ.get("ZMOD_RESTORE_FAMILY") == "c5pro"
+                and self.new and self.scenario == "success"):
+            # Исполняем команды из C-генератора на настоящих доках и VirtualSD.
+            lines = Path(restore_path).read_text().splitlines()
+            prepare = next(line for line in lines if line.startswith("_PREPARE_RESTORE_TEMP"))
+            select = next(line for line in lines if line.startswith("M23 "))
+            seek = next(line for line in lines if line.startswith("M26 "))
+            resume = next(line for line in lines if line == "M24")
+            file = work / "test.gcode"
+            file.write_text(";x\nSD_TEST_MARK ID=1\nG90\nG1 X10 Y20 Z30 F600\nSD_TEST_MARK ID=2\n")
+            # G28 XY — граница homing MCU; парковку выполняет реальный _T_OUT.
+            def home_xy(gcmd):
+                if model.latched is not None:
+                    dispatch.run_script_from_command("_T_OUT")
+                model.status["homed_axes"] = "xyz"
+            dispatch.ready_gcode_handlers["G28"] = home_xy
+            host.execute("G90\nG1 Z51 F600")
+            host.execute(prepare)
+            self.assertEqual(model.latched, 2)
+            self.assertEqual(color.get_status(clock.now)["active_tool_id"], 2)
+            host.execute(select + "\n" + seek)
+            self.assertEqual(sd.file_position, 3)
+            host.execute(resume)
+            clock.advance(clock.now)
+            self.assertEqual([mark[0] for mark in marks], [1, 2])
+            self.assertEqual(marks[0][3], 3)
+            self.assertEqual(marks[-1][1][:3], (10., 20., 30.))
+            self.assertEqual(marks[-1][2], 2)
+            self.assertEqual(sd.file_position, file.stat().st_size)
+            self.assertEqual(stats.state, "complete")
+            return
 
         # Смена начинается не с подложного active_tool_id, а с реального
         # захвата T0. Сигналы восьми датчиков зависят от модели доков.
