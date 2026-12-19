@@ -499,3 +499,4 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP は 1～30 mm3、COUNT �
 Home all axes and load a bed mesh;全軸を原点復帰させ、ベッドメッシュを読み込んでください
 Clear the X and Y offsets;X と Y のオフセットをリセットしてください
 Dots are numbered from left to right. Multiply the first clean dot number by;点は左から順に数えます。新しい色だけになった最初の点の番号 ×
+Switch to Z-Mod Klipper?;Z-Mod Klipper に切り替えますか？

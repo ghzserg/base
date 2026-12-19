@@ -499,3 +499,4 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP 1 ile 30 mm3, COUNT ise 
 Home all axes and load a bed mesh;Tüm eksenleri referanslayın ve bir tabla ağı yükleyin
 Clear the X and Y offsets;X ve Y ofsetlerini sıfırlayın
 Dots are numbered from left to right. Multiply the first clean dot number by;Noktalar soldan sağa sayılır. Yalnızca yeni rengin göründüğü ilk noktanın numarası ×
+Switch to Z-Mod Klipper?;Z-Mod Klipper'a geçilsin mi?
