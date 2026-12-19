@@ -117,6 +117,7 @@ Filament runout detected;Detekován konec filamentu
 Filament runout or jam detected;Detekován konec nebo zaseknutí filamentu
 Filament jam detected;Detekováno zaseknutí filamentu
 Spaghetti detected;Detekovány špagety
+Ignore until the end of printing;Ignorovat do konce tisku
 Filament runout. Pausing in 30 seconds;Konec filamentu. Pozastavení za 30 sekund
 File {filename} contains arc commands (G2, G3). Disable them. In Orca: Process Profile -> Arc Approximation -> Uncheck;Soubor {filename} obsahuje příkazy oblouků (G2, G3). Vypněte je. V Orca: Process Profile -> Arc Approximation -> Odškrtnout
 File {filename} has no MD5 checksum. Enable it in Orca. https://wiki.zmod.link/Recommendations/;Soubor {filename} nemá MD5 kontrolní součet. Povolte jej v Orca. https://wiki.zmod.link/Recommendations/
