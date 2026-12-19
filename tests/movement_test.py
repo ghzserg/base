@@ -60,8 +60,14 @@ class MovementTest(MatrixCase):
         p["print_stats"]["state"] = "printing"
         for pause in (0, 1):
             commands = m.render("_SPAGHETTI_DETECTED", PAUSE=pause)
-            self.assertEqual("PAUSE" in commands, bool(pause))
+            self.assertIn("PAUSE", commands)
+            self.assertTrue(any("action:prompt_show" in c for c in commands))
             self.assertTrue(any(c.startswith("_NOTIFY ") for c in commands))
         for state in ("paused", "standby"):
             p["print_stats"]["state"] = state
             self.assertEqual(m.render("_SPAGHETTI_DETECTED"), [])
+            self.assertEqual(m.render("_SPAGHETTI_DIALOG"), ["RESPOND TYPE=command MSG=action:prompt_end"])
+            commands = m.render("_SPAGHETTI_DIALOG", IGNORE=1)
+            self.assertEqual(any("S99spaghetti ignore" in c for c in commands), state == "paused")
+            self.assertNotIn("RESUME", commands)
+            self.assertEqual(commands[-1], "RESPOND TYPE=command MSG=action:prompt_end")
