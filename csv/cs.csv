@@ -499,3 +499,4 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP musí být 1 až 30 mm3 
 Home all axes and load a bed mesh;Najeďte do výchozí polohy všech os a načtěte mapu podložky
 Clear the X and Y offsets;Vynulujte posuny os X a Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Body se počítají zleva doprava. Číslo prvního bodu s čistou barvou vynásobte hodnotou
+Switch to Z-Mod Klipper?;Přejít na Klipper Z-Mod?
