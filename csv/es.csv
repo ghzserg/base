@@ -499,3 +499,4 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP debe estar entre 1 y 30 
 Home all axes and load a bed mesh;Lleva todos los ejes a origen y carga una malla de la cama
 Clear the X and Y offsets;Restablece los desplazamientos de X e Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Los puntos se cuentan de izquierda a derecha. Multiplica el número del primer punto de color puro por
+Switch to Z-Mod Klipper?;¿Cambiar a Klipper de Z-Mod?
