@@ -499,3 +499,4 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP 必须为 1 至 30 mm3�
 Home all axes and load a bed mesh;请将所有轴归零并加载热床网格
 Clear the X and Y offsets;请清除 X 和 Y 偏移
 Dots are numbered from left to right. Multiply the first clean dot number by;从左到右数点。第一个完全变为新颜色的点的序号 ×
+Switch to Z-Mod Klipper?;切换到 Z-Mod Klipper 吗？
