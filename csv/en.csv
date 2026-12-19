@@ -497,3 +497,4 @@ STEP must be 1 to 30 mm3 and COUNT must be 1 to 12;STEP must be 1 to 30 mm3 and 
 Home all axes and load a bed mesh;Home all axes and load a bed mesh
 Clear the X and Y offsets;Clear the X and Y offsets
 Dots are numbered from left to right. Multiply the first clean dot number by;Dots are numbered from left to right. Multiply the first clean dot number by
+Switch to Z-Mod Klipper?;Switch to Z-Mod Klipper?
