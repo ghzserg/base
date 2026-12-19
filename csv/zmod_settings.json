@@ -597,8 +597,8 @@
             "require_ad5x": -1,
             "require_c5pro": 1,
             "get_zmod_data_text": {
-                "0": "===Native shapers===",
-                "1": "===Klipper New shapers==="
+                "0": "===Using native Klipper=== 12",
+                "1": "===Using Klipper New==="
             }
         },
         "zcontrol_z": {
