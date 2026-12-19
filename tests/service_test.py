@@ -171,9 +171,9 @@ class ServiceTest(MatrixCase):
         commands = m.render("_RESET_ZMOD")
         self.assertEqual(commands[0], 'RESPOND TYPE=command MSG="action:prompt_end"')
         self.assertIn("SAVE_VARIABLE VARIABLE=print_leveling VALUE=0", commands[1:-7])
-        self.assertEqual("SAVE_VARIABLE VARIABLE=load_zoffset VALUE=1" in commands[1:-5],
+        self.assertEqual("SAVE_VARIABLE VARIABLE=load_zoffset VALUE=1" in commands[1:-7],
                          not bool(client["c5pro"]))
-        self.assertEqual("SAVE_VARIABLE VARIABLE=klipper_c5 VALUE=1" in commands[1:-5],
+        self.assertEqual("SAVE_VARIABLE VARIABLE=klipper_c5 VALUE=1" in commands[1:-7],
                          bool(client["c5pro"]))
         self.assertTrue(all(c.startswith("SAVE_VARIABLE VARIABLE=") for c in commands[1:-1]))
         self.assertEqual(commands[-7:], [
