@@ -60,8 +60,8 @@ class MovementTest(MatrixCase):
         p["print_stats"]["state"] = "printing"
         for pause in (0, 1):
             commands = m.render("_SPAGHETTI_DETECTED", PAUSE=pause)
-            self.assertIn("PAUSE", commands)
-            self.assertTrue(any("action:prompt_show" in c for c in commands))
+            self.assertEqual("PAUSE" in commands, bool(pause))
+            self.assertEqual(any("action:prompt_show" in c for c in commands), bool(pause))
             self.assertTrue(any(c.startswith("_NOTIFY ") for c in commands))
         for state in ("paused", "standby"):
             p["print_stats"]["state"] = state
