@@ -170,17 +170,19 @@ class ServiceTest(MatrixCase):
         self.assertEqual(m.render("_GLOBAL_RELOAD", N=3), ["_GLOBAL N=3"])
         commands = m.render("_RESET_ZMOD")
         self.assertEqual(commands[0], 'RESPOND TYPE=command MSG="action:prompt_end"')
-        self.assertIn("SAVE_VARIABLE VARIABLE=print_leveling VALUE=0", commands[1:-5])
-        self.assertEqual("SAVE_VARIABLE VARIABLE=load_zoffset VALUE=1" in commands[1:-5],
+        self.assertIn("SAVE_VARIABLE VARIABLE=print_leveling VALUE=0", commands[1:-7])
+        self.assertEqual("SAVE_VARIABLE VARIABLE=load_zoffset VALUE=1" in commands[1:-7],
                          not bool(client["c5pro"]))
-        self.assertEqual("SAVE_VARIABLE VARIABLE=klipper_c5 VALUE=1" in commands[1:-5],
+        self.assertEqual("SAVE_VARIABLE VARIABLE=klipper_c5 VALUE=1" in commands[1:-7],
                          bool(client["c5pro"]))
         self.assertTrue(all(c.startswith("SAVE_VARIABLE VARIABLE=") for c in commands[1:-1]))
-        self.assertEqual(commands[-5:], [
+        self.assertEqual(commands[-7:], [
             "SAVE_VARIABLE VARIABLE=skip_lang VALUE=0",
             "SAVE_VARIABLE VARIABLE=skip_global VALUE=0",
             "SAVE_VARIABLE VARIABLE=skip_plugins VALUE=0",
             "SAVE_VARIABLE VARIABLE=skip_recommend VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_link VALUE=0",
+            "SAVE_VARIABLE VARIABLE=skip_klipper VALUE=0",
             "REBOOT"])
 
         # Звуковые команды AD5M: частота и длительность в секундах.
