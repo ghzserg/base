@@ -501,3 +501,6 @@ Home all axes and load a bed mesh;Tüm eksenleri referanslayın ve bir tabla ağ
 Clear the X and Y offsets;X ve Y ofsetlerini sıfırlayın
 Dots are numbered from left to right. Multiply the first clean dot number by;Noktalar soldan sağa sayılır. Yalnızca yeni rengin göründüğü ilk noktanın numarası ×
 Switch to Z-Mod Klipper?;Z-Mod Klipper'a geçilsin mi?
+Spaghetti detector control;Spagetti algılayıcısı kontrolü
+Unknown Spaghetti action;Bilinmeyen Spaghetti işlemi
+Spaghetti restart is not allowed during printing;Yazdırma sırasında Spaghetti yeniden başlatılamaz
