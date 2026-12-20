@@ -498,3 +498,6 @@ Home all axes and load a bed mesh;Выполните парковку по вс�
 Clear the X and Y offsets;Сбросьте смещение по X и Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Точки считаются слева направо. Умножьте номер первой чистой точки на
 Switch to Z-Mod Klipper?;Перейти на Klipper Z-Mod?
+Spaghetti detector control;Управление детектором спагетти
+Unknown Spaghetti action;Неизвестное действие Spaghetti
+Spaghetti restart is not allowed during printing;Перезапуск Spaghetti во время печати запрещён
