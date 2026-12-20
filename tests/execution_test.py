@@ -626,7 +626,7 @@ class ExecutionTest(MatrixCase):
         calls.clear()
         with self.expect_command_error(
                 host.command_error, "Spaghetti restart is not allowed during printing",
-                "_SPAGHETTI_RESTART"):
+                "SPAGHETTI"):
             dispatch.run_script("_SPAGHETTI_RESTART")
         self.assertEqual(calls, [])
         p["print_stats"]["state"] = "paused"
