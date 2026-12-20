@@ -500,3 +500,6 @@ Home all axes and load a bed mesh;Alle Achsen referenzieren und ein Druckbettnet
 Clear the X and Y offsets;X- und Y-Versatz zurücksetzen
 Dots are numbered from left to right. Multiply the first clean dot number by;Die Punkte werden von links nach rechts gezählt. Nummer des ersten Punkts mit reiner Farbe ×
 Switch to Z-Mod Klipper?;Zu Z-Mod Klipper wechseln?
+Spaghetti detector control;Steuerung der Spaghetti-Erkennung
+Unknown Spaghetti action;Unbekannte Spaghetti-Aktion
+Spaghetti restart is not allowed during printing;Spaghetti darf während des Druckens nicht neu gestartet werden
