@@ -117,6 +117,7 @@ Filament runout detected;Detekován konec filamentu
 Filament runout or jam detected;Detekován konec nebo zaseknutí filamentu
 Filament jam detected;Detekováno zaseknutí filamentu
 Spaghetti detected;Detekovány špagety
+Ignore until the end of printing;Ignorovat do konce tisku
 Filament runout. Pausing in 30 seconds;Konec filamentu. Pozastavení za 30 sekund
 File {filename} contains arc commands (G2, G3). Disable them. In Orca: Process Profile -> Arc Approximation -> Uncheck;Soubor {filename} obsahuje příkazy oblouků (G2, G3). Vypněte je. V Orca: Process Profile -> Arc Approximation -> Odškrtnout
 File {filename} has no MD5 checksum. Enable it in Orca. https://wiki.zmod.link/Recommendations/;Soubor {filename} nemá MD5 kontrolní součet. Povolte jej v Orca. https://wiki.zmod.link/Recommendations/
@@ -500,3 +501,6 @@ Home all axes and load a bed mesh;Najeďte do výchozí polohy všech os a načt
 Clear the X and Y offsets;Vynulujte posuny os X a Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Body se počítají zleva doprava. Číslo prvního bodu s čistou barvou vynásobte hodnotou
 Switch to Z-Mod Klipper?;Přejít na Klipper Z-Mod?
+Spaghetti detector control;Ovládání detektoru špaget
+Unknown Spaghetti action;Neznámá akce Spaghetti
+Spaghetti restart is not allowed during printing;Restart Spaghetti během tisku není povolen

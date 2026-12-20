@@ -117,6 +117,7 @@ Filament runout detected;Rilevata fine del filamento
 Filament runout or jam detected;Rilevata fine del filamento o blocco
 Filament jam detected;Rilevato blocco del filamento
 Spaghetti detected;Rilevati spaghetti
+Ignore until the end of printing;Ignora fino al termine della stampa
 Filament runout. Pausing in 30 seconds;Fine del filamento. Pausa in 30 secondi
 File {filename} contains arc commands (G2, G3). Disable them. In Orca: Process Profile -> Arc Approximation -> Uncheck;Il file {filename} contiene comandi ad arco (G2, G3). Disattivali. In Orca: Process Profile -> Arc Approximation -> Deseleziona
 File {filename} has no MD5 checksum. Enable it in Orca. https://wiki.zmod.link/Recommendations/;Il file {filename} non ha checksum MD5. Abilitalo in Orca. Link: https://wiki.zmod.link/Recommendations/
@@ -500,3 +501,6 @@ Home all axes and load a bed mesh;Esegui l’homing di tutti gli assi e carica u
 Clear the X and Y offsets;Azzera gli offset X e Y
 Dots are numbered from left to right. Multiply the first clean dot number by;I punti si contano da sinistra a destra. Moltiplica il numero del primo punto di colore puro per
 Switch to Z-Mod Klipper?;Passare a Klipper Z-Mod?
+Spaghetti detector control;Controllo del rilevatore di spaghetti
+Unknown Spaghetti action;Azione Spaghetti sconosciuta
+Spaghetti restart is not allowed during printing;Il riavvio di Spaghetti non è consentito durante la stampa

@@ -117,6 +117,7 @@ Filament runout detected;フィラメント切れを検出
 Filament runout or jam detected;フィラメント切れまたは詰まりを検出
 Filament jam detected;フィラメントの詰まりを検出
 Spaghetti detected;スパゲッティを検出
+Ignore until the end of printing;印刷終了まで無視
 Filament runout. Pausing in 30 seconds;フィラメント切れ。30秒後に一時停止
 File {filename} contains arc commands (G2, G3). Disable them. In Orca: Process Profile -> Arc Approximation -> Uncheck;ファイル{filename}に円弧コマンド（G2, G3）が含まれています。無効化してください。Orcaで: プロセスプロファイル -> 円弧近似 -> チェックを外す
 File {filename} has no MD5 checksum. Enable it in Orca. https://wiki.zmod.link/Recommendations/;ファイル{filename}にMD5チェックサムがありません。Orcaで有効化してください。https://wiki.zmod.link/Recommendations/
@@ -500,3 +501,6 @@ Home all axes and load a bed mesh;全軸を原点復帰させ、ベッドメッ�
 Clear the X and Y offsets;X と Y のオフセットをリセットしてください
 Dots are numbered from left to right. Multiply the first clean dot number by;点は左から順に数えます。新しい色だけになった最初の点の番号 ×
 Switch to Z-Mod Klipper?;Z-Mod Klipper に切り替えますか？
+Spaghetti detector control;スパゲッティ検出器の制御
+Unknown Spaghetti action;不明な Spaghetti 操作
+Spaghetti restart is not allowed during printing;印刷中は Spaghetti を再起動できません
