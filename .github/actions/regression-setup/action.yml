@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ff5m
-        ref: a46e4017de833d640e6d8cb9ead96f69e8d857cf
+        ref: '1.7'
         path: .test-deps/z_ff5m
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -29,7 +29,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_ad5x
-        ref: 641f043b43c41dce3ea604853c7f760d5f611e2d
+        ref: '1.7'
         path: .test-deps/z_ad5x
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -48,7 +48,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/z_c5pro
-        ref: 3cf05cf3684c26baf4c9ca7d8cc4fe9e771b0c13
+        ref: '1.7'
         path: .test-deps/z_c5pro
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -98,7 +98,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper
-        ref: ff3a68a3310b6167110b76fcf047c50969ad053a
+        ref: main
         path: .test-deps/zmod_klipper
         persist-credentials: false
         sparse-checkout-cone-mode: false
@@ -132,7 +132,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: ghzserg/zmod_klipper_c5
-        ref: a7238d661a2f72ce2181aa85823a202c10e52c8a
+        ref: main
         path: .test-deps/zmod_klipper_c5
         persist-credentials: false
         sparse-checkout-cone-mode: false
