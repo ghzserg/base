@@ -113,12 +113,12 @@ class ConfigTest(MatrixCase):
         if family == "ff5m":
             self.assertIn("Zcontrol 1.25", (extras / "spi_temperature.py").read_text())
             self.assertIn("receive_time", (extras / "buttons.py").read_text())
-            self.assertIn("zmod 1.2", (directory.parent / "start.sh").read_text())
+            self.assertIn("zmod 1.3", (directory.parent / "start.sh").read_text())
             self.assertEqual((extras / "virtual_sdcard.py").read_bytes(),
                              (shell / "virtual_sdcard.py").read_bytes())
         elif family == "ad5x":
             native = klipper_dir(tree.profile, False) / "extras/virtual_sdcard.py"
-            expected = native if "zmod 1.14" in native.read_text() else shell / "virtual_sdcard.py"
+            expected = native if "zmod 1.16" in native.read_text() else shell / "virtual_sdcard.py"
             self.assertEqual((extras / "virtual_sdcard.py").read_bytes(), expected.read_bytes())
         else:
             version, = (tree.root / "usr/prog/PROGRAM/software").iterdir()

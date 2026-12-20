@@ -17,12 +17,14 @@ from historical_test import ContractViolation, mutate_source
 from motion_model import MotionModel
 from printer_boot import boot_printer, load_persistent_state, seed_variables
 from sd_source import load_virtual_sd, virtual_sd_source
+from sd_feature_test import check_sd_feature
 
 
 class ExecutionTest(MatrixCase):
     SCENARIOS = (("default", {}), ("sd_lifecycle", {"disable_priming": 1, "mesh_test": 0,
                                                   "clear": "_CLEAR1", "force_md5": 0}),
                  ("sd_ifs", {"use_trash_on_print": 2}), ("sd_control", {}),
+                 ("sd_feature", {}),
                  ("cancel_lifecycle", {}),
                  ("md5_lifecycle", {"force_md5": 1, "disable_priming": 1, "mesh_test": 0}),
                  ("sd_motion_lifecycle", {"disable_priming": 1, "mesh_test": 0,
@@ -45,6 +47,19 @@ class ExecutionTest(MatrixCase):
         if self.scenario == "sd_ifs" and (self.profile.repo != "z_ad5x" or self.screen or self.new):
             self.skipTest("Перехват T-команд в VirtualSD проверяется на родном Klipper AD5X без экрана")
         tree, _, directory = self.context.config(self.profile, self.lang, self.screen, self.new)
+        if self.scenario == "sd_feature":
+            source = virtual_sd_source(tree, directory, self.new)
+            with tempfile.TemporaryDirectory(dir=self.context.work) as path:
+                if mutation:
+                    changed = Path(path) / source.name
+                    changed.write_text(mutate_source(source.read_text(), mutation))
+                    source = changed
+                module = load_virtual_sd(source, tree, self.context.work)
+                try:
+                    check_sd_feature(self, module)
+                except AssertionError as error:
+                    raise ContractViolation("sd.feature", str(error)) from error
+            return
         m = self.macros()
         cfg, screen = m.config, self.screen
         with tempfile.TemporaryDirectory(dir=self.context.work) as path:
