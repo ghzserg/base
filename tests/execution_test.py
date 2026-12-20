@@ -622,14 +622,18 @@ class ExecutionTest(MatrixCase):
                 self.assertFalse(any(name == "RUN_SHELL_COMMAND" and 'PARAMS="M26"' in raw
                                      for name, _, raw in calls))
 
-        for state in ("printing", "paused"):
-            p["print_stats"]["state"] = state
-            calls.clear()
-            with self.expect_command_error(
-                    host.command_error, "Spaghetti restart is not allowed during printing or pause",
-                    "_SPAGHETTI_RESTART"):
-                dispatch.run_script("_SPAGHETTI_RESTART")
-            self.assertEqual(calls, [])
+        p["print_stats"]["state"] = "printing"
+        calls.clear()
+        with self.expect_command_error(
+                host.command_error, "Spaghetti restart is not allowed during printing",
+                "_SPAGHETTI_RESTART"):
+            dispatch.run_script("_SPAGHETTI_RESTART")
+        self.assertEqual(calls, [])
+        p["print_stats"]["state"] = "paused"
+        calls.clear()
+        dispatch.run_script("_SPAGHETTI_RESTART")
+        self.assertTrue(any(name == "RUN_SHELL_COMMAND" and "S99spaghetti restart" in raw
+                            for name, _, raw in calls))
         p["print_stats"]["state"] = "standby"
 
         if not screen and client["ad5x"]:
