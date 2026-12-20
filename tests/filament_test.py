@@ -78,16 +78,16 @@ class FilamentTest(MatrixCase):
             p["print_stats"].update(state="printing", filament_used=0.)
             commands = m.render("_RUNOUT_ACTION")
             self.assertEqual(commands[0], "SET_GCODE_VARIABLE MACRO=_RUNOUT_ACTION VARIABLE=start_e VALUE=0.0")
-            self.assertEqual(commands[-1], "UPDATE_DELAYED_GCODE ID=delayed_pause DURATION=0.1")
+            self.assertEqual(commands[-1], "UPDATE_DELAYED_GCODE ID=delayed_pause DURATION=1")
             self.assertEqual(m.render("_INSERT_ACTION"), [
                 "UPDATE_DELAYED_GCODE ID=delayed_pause DURATION=0",
                 "SET_GCODE_VARIABLE MACRO=_RUNOUT_ACTION VARIABLE=start_e VALUE=-1.0"])
             m.host.set_variable("_RUNOUT_ACTION", "start_e", "100.0")
-            for limit in (250, 300):
+            for limit in (250, 300, 600):
                 if limit == 250:
-                    m.variables.pop("runout_length", None)
+                    m.variables.pop("runout_len", None)
                 else:
-                    m.variables["runout_length"] = limit
+                    m.variables["runout_len"] = limit
                 for used, feature, pause in (
                         (limit - 50.1, "Sparse infill", False),
                         (limit - 50, "Sparse infill", True),
@@ -108,8 +108,11 @@ class FilamentTest(MatrixCase):
                             self.assertEqual(commands[0],
                                 "SET_GCODE_VARIABLE MACRO=_RUNOUT_ACTION VARIABLE=start_e VALUE=-1.0")
                         else:
-                            self.assertEqual(commands, ["UPDATE_DELAYED_GCODE ID=delayed_pause DURATION=2"])
-            m.variables["runout_length"] = 0
+                            self.assertEqual(commands, ["UPDATE_DELAYED_GCODE ID=delayed_pause DURATION=1"])
+            m.variables["runout_len"] = 700
+            p["print_stats"]["filament_used"] = 700.
+            self.assertIn("PAUSE", self.render_delayed(m, "delayed_pause"))
+            m.variables["runout_len"] = 0
             p["print_stats"]["filament_used"] = 100.
             self.assertIn("PAUSE", self.render_delayed(m, "delayed_pause"))
             for state, enabled, detected, paused in (

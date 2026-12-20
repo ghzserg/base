@@ -114,7 +114,7 @@ Filament Change;Замена филамента
 Filament change;Смена филамента
 Filament management;Загрузка филамента
 Filament runout detected;Кончился филамент
-Filament length to print after runout;Длина филамента для допечатывания после срабатывания датчика
+Runout length;Длина допечатки
 Filament runout or jam detected;Кончился или остановился филамент
 Filament jam detected;Остановился филамент
 Spaghetti detected;Обнаружены спагетти

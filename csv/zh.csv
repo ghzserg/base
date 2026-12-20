@@ -114,7 +114,7 @@ Filament Change;更换耗材
 Filament change;耗材更换
 Filament management;耗材管理
 Filament runout detected;检测到耗材用尽
-Filament length to print after runout;检测到耗材用尽后继续打印的耗材长度
+Runout length;耗材用尽后续打长度
 Filament runout or jam detected;检测到耗材用尽或堵塞
 Filament jam detected;检测到耗材堵塞
 Spaghetti detected;检测到面条状打印故障
