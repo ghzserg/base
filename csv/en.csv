@@ -114,6 +114,7 @@ Filament Change;Filament Change
 Filament change;Filament change
 Filament management;Filament management
 Filament runout detected;Filament runout detected
+Filament length to print after runout;Filament length to print after runout
 Filament runout or jam detected;Filament runout or jam detected
 Filament jam detected;Filament jam detected
 Spaghetti detected;Spaghetti detected

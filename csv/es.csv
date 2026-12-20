@@ -114,6 +114,7 @@ Filament Change;Cambio de filamento
 Filament change;Cambio de filamento
 Filament management;Gestión de filamento
 Filament runout detected;Se detectó falta de filamento
+Filament length to print after runout;Longitud de filamento para seguir imprimiendo tras detectar su fin
 Filament runout or jam detected;Se detectó falta de filamento o atasco
 Filament jam detected;Se detectó atasco de filamento
 Spaghetti detected;Se detectaron espaguetis
