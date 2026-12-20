@@ -501,3 +501,6 @@ Home all axes and load a bed mesh;Faça a referência de todos os eixos e carreg
 Clear the X and Y offsets;Zere os deslocamentos de X e Y
 Dots are numbered from left to right. Multiply the first clean dot number by;Os pontos são numerados da esquerda para a direita. Multiplique o número do primeiro ponto de cor pura por
 Switch to Z-Mod Klipper?;Mudar para o Klipper do Z-Mod?
+Spaghetti detector control;Controlo do detetor de esparguete
+Unknown Spaghetti action;Ação Spaghetti desconhecida
+Spaghetti restart is not allowed during printing;Não é permitido reiniciar o Spaghetti durante a impressão
