@@ -106,14 +106,21 @@ class ServiceTest(MatrixCase):
         else:
             self.assertEqual(commands[0], "PLAY_MIDI")
             self.assertIn('RESPOND TYPE=command MSG="action:prompt_show"', commands)
-        m.printer["print_stats"]["state"] = "standby"
-        self.assertEqual(m.render("_SPAGHETTI_RESTART"),
-                         ['RUN_SHELL_COMMAND CMD=chroot PARAMS="/usr/data/zmod/zmod/.shell/root/S99spaghetti restart"'])
-        for state in ("printing", "paused"):
+        self.assertEqual(m.render("_SPAGHETTI_RESTART"), ["SPAGHETTI DO=RESTART"])
+        self.assertEqual(m.render("SPAGHETTI"), ['RESPOND MSG="SPAGHETTI DO=START|STOP|RESTART|RELOAD|IGNORE"'])
+        for state in ("standby", "paused", "printing"):
             m.printer["print_stats"]["state"] = state
-            with self.expect_command_error(m.error, "Spaghetti restart is not allowed during printing or pause",
-                                           "_SPAGHETTI_RESTART"):
-                m.render("_SPAGHETTI_RESTART")
+            for action in ("start", "stop", "restart", "reload", "ignore"):
+                if action == "restart" and state == "printing":
+                    with self.expect_command_error(m.error, "Spaghetti restart is not allowed during printing", "SPAGHETTI"):
+                        m.render("SPAGHETTI", DO=action)
+                else:
+                    for value in (action, action.upper()):
+                        self.assertEqual(m.render("SPAGHETTI", DO=value),
+                                         [f'RUN_SHELL_COMMAND CMD=chroot PARAMS="/usr/data/zmod/zmod/.shell/root/S99spaghetti {action}"'])
+            with self.expect_command_error(m.error, "Unknown Spaghetti action", "SPAGHETTI"):
+                m.render("SPAGHETTI", DO="invalid")
+        m.printer["print_stats"]["state"] = "standby"
 
         # Публичные команды управления плагинами и глобальными параметрами.
         for macro, operation in (("ENABLE_PLUGIN", "Enable"),
