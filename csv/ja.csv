@@ -501,3 +501,6 @@ Home all axes and load a bed mesh;全軸を原点復帰させ、ベッドメッ�
 Clear the X and Y offsets;X と Y のオフセットをリセットしてください
 Dots are numbered from left to right. Multiply the first clean dot number by;点は左から順に数えます。新しい色だけになった最初の点の番号 ×
 Switch to Z-Mod Klipper?;Z-Mod Klipper に切り替えますか？
+Spaghetti detector control;スパゲッティ検出器の制御
+Unknown Spaghetti action;不明な Spaghetti 操作
+Spaghetti restart is not allowed during printing;印刷中は Spaghetti を再起動できません
