@@ -411,7 +411,7 @@ mount() {
             # На AD5M VirtualSD заменяется в start.sh, после fix_config.sh.
             # Выполняем только установочный фрагмент, без запуска Klipper.
             startup = fragment((self.stock / "start.sh").read_text(),
-                               'if ! grep -q "zmod 1.1"',
+                               'if ! grep -q "zmod 1.2"',
                                '/opt/Python-3.7.11/bin/python3.7 /opt/klipper/klippy/klippy.py')
             self.shell(startup)
         return self.stock / "klippy"

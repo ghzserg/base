@@ -52,6 +52,18 @@ SD_CONTROL_MUTATIONS = (
              "sd_control", "AD5M-switch", False, "pause_resume.py",
              "self.cmd_CLEAR_PAUSE(gcmd)", "pass", "pause.clear"),
 )
+SD_FEATURE_MUTATIONS = (
+    Mutation("sd_feature_ignore_label", "искусственная / VirtualSD",
+             "sd_feature", "AD5M-switch", False, "virtual_sdcard.py",
+             "self.feature = match.group(1).strip()", "pass", "sd.feature"),
+    Mutation("sd_feature_bytes_constant", "искусственная / VirtualSD bytes",
+             "sd_feature", "C5-Pro", False, "virtual_sdcard.py",
+             "self.feature = match.group(1).decode(", "self.feature = b'FILL'.decode(", "sd.feature"),
+    Mutation("sd_feature_seek_stale", "искусственная / позиция VirtualSD",
+             "sd_feature", "AD5X", False, "virtual_sdcard.py",
+             'if self.next_file_position != next_file_position:\n                self.feature = ""',
+             'if self.next_file_position != next_file_position:\n                pass', "sd.feature"),
+)
 FAN_MUTATION = Mutation("fan_queue_no_coalesce", "Klipper 14 / GCodeRequestQueue",
                         "alternating", "AD5M-switch", False, "output_pin.py",
                         "while pos + 1 < len(rqueue) and rqueue[pos + 1][0] <= next_time:",
@@ -62,7 +74,7 @@ C5_FAN_MUTATION = Mutation("c5_fan_queue_no_coalesce", "zmod_klipper_c5 / PWM",
                            "while False:", "fans.queue")
 MUTATIONS = (MACRO_MUTATIONS + PYTHON_MUTATIONS + (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION)
              + MOTION_MUTATIONS + IFS_LIFECYCLE_MUTATIONS + SD_CONTROL_MUTATIONS
-             + C5_SD_MUTATIONS + AFC_MUTATIONS + MD5_FILE_MUTATIONS + FILE_MUTATIONS
+             + SD_FEATURE_MUTATIONS + C5_SD_MUTATIONS + AFC_MUTATIONS + MD5_FILE_MUTATIONS + FILE_MUTATIONS
              + FILAMENT_MENU_MUTATIONS + AD5X_HOMING_MUTATIONS)
 
 
@@ -105,7 +117,7 @@ def evaluate(context, spec, mutation=None):
     profile = next(p for p in PROFILES if p.name == spec.profile)
     # Минимальное воспроизведение исторической ошибки; обычный historical
     # дополнительно проверяет контракт во всех применимых режимах.
-    if spec == SD_MUTATION or spec in SD_CONTROL_MUTATIONS:
+    if spec == SD_MUTATION or spec in SD_CONTROL_MUTATIONS or spec in SD_FEATURE_MUTATIONS:
         case = ExecutionTest(context, profile, "en", spec.screen, False, spec.check,
                              dict(ExecutionTest.SCENARIOS)[spec.check])
     elif spec in (FAN_MUTATION, C5_FAN_MUTATION):
@@ -140,7 +152,7 @@ def evaluate(context, spec, mutation=None):
     try:
         if (spec in (SD_MUTATION, FAN_MUTATION, C5_FAN_MUTATION)
                 or spec in MOTION_MUTATIONS or spec in IFS_LIFECYCLE_MUTATIONS
-                or spec in SD_CONTROL_MUTATIONS or spec in C5_SD_MUTATIONS
+                or spec in SD_CONTROL_MUTATIONS or spec in SD_FEATURE_MUTATIONS or spec in C5_SD_MUTATIONS
                 or spec in FILAMENT_MENU_MUTATIONS or spec in AD5X_HOMING_MUTATIONS):
             case.runTest(mutation)
         else:
