@@ -501,3 +501,6 @@ Home all axes and load a bed mesh;Esegui l’homing di tutti gli assi e carica u
 Clear the X and Y offsets;Azzera gli offset X e Y
 Dots are numbered from left to right. Multiply the first clean dot number by;I punti si contano da sinistra a destra. Moltiplica il numero del primo punto di colore puro per
 Switch to Z-Mod Klipper?;Passare a Klipper Z-Mod?
+Spaghetti detector control;Controllo del rilevatore di spaghetti
+Unknown Spaghetti action;Azione Spaghetti sconosciuta
+Spaghetti restart is not allowed during printing;Il riavvio di Spaghetti non è consentito durante la stampa
