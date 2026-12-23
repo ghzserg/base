@@ -562,6 +562,23 @@ class HistoricalTest(MatrixCase):
                 self.require(f"UPDATE_DELAYED_GCODE ID=turn_off_extruder_t2 DURATION={duration}" in commands,
                              "heater.schedule", f"{macro}: {state}, {target}: {commands!r}")
 
+        for macro in ("M104", "M109"):
+            p["print_stats"]["state"] = "printing"
+            for active in (-2, -1, 0, 1, 2, 3):
+                p["zmod_color"]["active_tool_id"] = active
+                for explicit in (None, 0, 1, 2, 3):
+                    t = max(0, active) if explicit is None else explicit
+                    for target, duration in ((150, 120), (0, 0), (210, 0)):
+                        params = {"S": target}
+                        if explicit is not None:
+                            params["T"] = explicit
+                        commands = m.render(macro, **params)
+                        self.require(any(c.replace("=", "") == f"{macro}.1 S{target} T{t}"
+                                         for c in commands),
+                                     "heater.target", f"{macro}: {active}, {params}: {commands!r}")
+                        self.require(f"UPDATE_DELAYED_GCODE ID=turn_off_extruder_t{t} DURATION={duration}" in commands,
+                                     "heater.schedule", f"{macro}: {active}, {params}: {commands!r}")
+
     def check_sensor_index(self, m):
         for tool in (-1, 0, 3, 4):
             m.printer["zmod_color"]["active_tool_id"] = tool
