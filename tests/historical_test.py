@@ -573,13 +573,31 @@ class HistoricalTest(MatrixCase):
                         if explicit is not None:
                             params["T"] = explicit
                         commands = m.render(macro, **params)
-                        self.require(any(c.replace("=", "") == f"{macro}.1 S{target} T{t}"
+                        self.require(any(c.replace("=", "") == (f"{macro}.1 T{t} S{target}" if explicit is None
+                                                                    else f"{macro}.1 S{target} T{t}")
                                          for c in commands),
                                      "heater.target", f"{macro}: {active}, {params}: {commands!r}")
                         self.require(f"UPDATE_DELAYED_GCODE ID=turn_off_extruder_t{t} DURATION={duration}" in commands,
                                      "heater.schedule", f"{macro}: {active}, {params}: {commands!r}")
 
-    def check_sensor_index(self, m):
+        # rawparams сохраняет комментарий, в отличие от params.
+        p["zmod_color"]["active_tool_id"] = 2
+        for macro in ("M104", "M109"):
+            for explicit in (None, 0, 3):
+                params = {"S": 215}
+                raw = "S215"
+                if explicit is not None:
+                    params["T"] = explicit
+                    raw += f" T{explicit}"
+                with patch.object(m.host.gcode.GCodeCommand, "get_raw_command_parameters",
+                                  return_value=raw + " ;_WAIT_FOR_TEMP_ON_WIPE_TOWER"):
+                    commands = m.render(macro, **params)
+                t = 2 if explicit is None else explicit
+                expected = f"{macro}.1 T{t} S215" if explicit is None else f"{macro}.1 S215 T{t}"
+                self.require(any(c.split(";", 1)[0].strip() == expected for c in commands),
+                             "heater.target", f"{macro}: комментарий: {commands!r}")
+
+
         for tool in (-1, 0, 3, 4):
             m.printer["zmod_color"]["active_tool_id"] = tool
             commands = m.render("_ENABLE_SENSOR")
