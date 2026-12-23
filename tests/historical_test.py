@@ -598,6 +598,7 @@ class HistoricalTest(MatrixCase):
                              "heater.target", f"{macro}: комментарий: {commands!r}")
 
 
+    def check_sensor_index(self, m):
         for tool in (-1, 0, 3, 4):
             m.printer["zmod_color"]["active_tool_id"] = tool
             commands = m.render("_ENABLE_SENSOR")
