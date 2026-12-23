@@ -71,8 +71,7 @@ class ConfigTest(MatrixCase):
             self.assertEqual(includes.count("./mod/" + name), int(bool(selected)), name)
         for path in ("./mod_data/user.cfg", "./mod_data/plugins.cfg"):
             self.assertEqual(includes.count(path), 1)
-        self.assertLess(includes.index("./mod_data/plugins.cfg"),
-                        includes.index("./mod_data/user.cfg"))
+        self.assertEqual(includes[-2:], ["./mod_data/plugins.cfg", "./mod_data/user.cfg"])
         if new or not ad5m:
             self.assertRegex(tree.hardware.read_text(), r"(?m)^minimum_cruise_ratio:")
             self.assertNotRegex(tree.hardware.read_text(), r"(?m)^max_accel_to_decel:")
@@ -157,6 +156,23 @@ class ConfigTest(MatrixCase):
             tree.printer.write_text(contents)
             tree.set_mode(screen, new, profile.motion)
             self.check_mode(tree, screen, new, profile.motion)
+            # Восстановление порядка уже имеющихся include без дублей (#907).
+            user = "[include ./mod_data/user.cfg]\n"
+            plugins = "[include ./mod_data/plugins.cfg]\n"
+            screen_include = ("[include ./mod/mod.cfg]\n" if screen
+                              else "[include ./mod/display_off.cfg]\n")
+            contents = tree.printer.read_text()
+            for moved in (user, plugins):
+                tree.printer.write_text(contents.replace(moved, "").replace(
+                    screen_include, moved + screen_include))
+                tree.set_mode(screen, new, profile.motion)
+                self.check_mode(tree, screen, new, profile.motion)
+                self.assertEqual(
+                    contents.replace(user, "").replace(plugins, ""),
+                    tree.printer.read_text().replace(user, "").replace(plugins, ""))
+            (tree.data / "plugins.cfg").write_text("[bed_mesh]\nhorizontal_move_z: 2\n")
+            with (tree.data / "user.cfg").open("a") as user_config:
+                user_config.write("\n[bed_mesh]\nhorizontal_move_z: 5\n")
             # Повторный выбор ссылок должен исправлять устаревшую цель.
             link = tree.mod / "base.cfg"
             link.unlink()
@@ -172,6 +188,7 @@ class ConfigTest(MatrixCase):
                 self.check_stock_overlay(clean_tree, directory)
             cfg, included = tree.load(directory)
             self.check_include_tree(tree, included, screen)
+            self.assertEqual(cfg.getfloat("bed_mesh", "horizontal_move_z"), 5.)
             if profile.repo == "z_ff5m":
                 toggle = "filament_switch_sensor e0_sensor"
                 motion = "filament_motion_sensor e0_sensor"
