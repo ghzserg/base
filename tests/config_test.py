@@ -51,6 +51,11 @@ class ConfigTest(MatrixCase):
                              Path(backend) / "klippy/klippy.py")
         anchor = "printer.motor.cfg" if c5 else "printer.base.cfg"
         screen_config = "./mod/mod.cfg" if screen else "./mod/display_off.cfg"
+        if c5:
+            for native in ("printer.override.cfg", "printer.base.cfg",
+                           "printer.macro.cfg", "printer.motor.cfg"):
+                if native in includes:
+                    self.assertLess(includes.index(native), includes.index(screen_config))
         self.assertLess(includes.index(anchor), includes.index(screen_config))
         self.assertLess(includes.index(screen_config), includes.index("./mod_data/plugins.cfg"))
         if not c5 and (new or tree.profile.repo == "z_ff5m"):
@@ -69,10 +74,14 @@ class ConfigTest(MatrixCase):
             "switch_sensor_display_off.cfg": ad5m and not motion and not screen,
         }.items():
             self.assertEqual(includes.count("./mod/" + name), int(bool(selected)), name)
+        for name in ("motion_sensor.cfg", "switch_sensor.cfg", "switch_sensor_display_off.cfg"):
+            path = "./mod/" + name
+            if path in includes:
+                self.assertLess(includes.index(screen_config), includes.index(path))
+                self.assertLess(includes.index(path), includes.index("./mod_data/plugins.cfg"))
         for path in ("./mod_data/user.cfg", "./mod_data/plugins.cfg"):
             self.assertEqual(includes.count(path), 1)
-        self.assertLess(includes.index("./mod_data/plugins.cfg"),
-                        includes.index("./mod_data/user.cfg"))
+        self.assertEqual(includes[-2:], ["./mod_data/plugins.cfg", "./mod_data/user.cfg"])
         if new or not ad5m:
             self.assertRegex(tree.hardware.read_text(), r"(?m)^minimum_cruise_ratio:")
             self.assertNotRegex(tree.hardware.read_text(), r"(?m)^max_accel_to_decel:")
@@ -157,6 +166,47 @@ class ConfigTest(MatrixCase):
             tree.printer.write_text(contents)
             tree.set_mode(screen, new, profile.motion)
             self.check_mode(tree, screen, new, profile.motion)
+            # Восстановление порядка уже имеющихся include без дублей (#907).
+            user = "[include ./mod_data/user.cfg]\n"
+            plugins = "[include ./mod_data/plugins.cfg]\n"
+            screen_include = ("[include ./mod/mod.cfg]\n" if screen
+                              else "[include ./mod/display_off.cfg]\n")
+            contents = tree.printer.read_text()
+            for moved in (user, plugins):
+                tree.printer.write_text(contents.replace(moved, "").replace(
+                    screen_include, moved + screen_include))
+                tree.set_mode(screen, new, profile.motion)
+                self.check_mode(tree, screen, new, profile.motion)
+                self.assertEqual(
+                    contents.replace(user, "").replace(plugins, ""),
+                    tree.printer.read_text().replace(user, "").replace(plugins, ""))
+            # Переставляем существующие include Z-Mod, включая Klipper и датчик.
+            contents = tree.printer.read_text()
+            managed = re.findall(r"^\[include \./mod(?:_data)?/[^\]]+\]\n", contents, re.M)
+            self.assertIn(screen_include, managed)
+            reversed_includes = iter(reversed(managed))
+            tree.printer.write_text(re.sub(
+                r"^\[include \./mod(?:_data)?/[^\]]+\]\n",
+                lambda _: next(reversed_includes), contents, flags=re.M))
+            tree.set_mode(screen, new, profile.motion)
+            self.check_mode(tree, screen, new, profile.motion)
+            # Дополнительный include и комментарии не требуют исправления,
+            # пока порядок известных конфигураций не нарушен.
+            extra = "[include ./mod_data/extra.cfg]\n"
+            (tree.data / "extra.cfg").write_text("# Дополнительная конфигурация\n")
+            contents = "# Конфигурация принтера\n" + tree.printer.read_text().replace(
+                screen_include, "# Конфигурация Z-Mod\n" + screen_include + extra)
+            tree.printer.write_text(contents)
+            tree.set_mode(screen, new, profile.motion)
+            self.assertEqual(contents, tree.printer.read_text())
+            # Дополнительный include после user.cfg также нарушает порядок.
+            tree.printer.write_text(contents.replace(extra, "").replace(user, user + extra))
+            tree.set_mode(screen, new, profile.motion)
+            self.check_mode(tree, screen, new, profile.motion)
+            self.assertEqual(tree.printer.read_text().count(extra), 1)
+            (tree.data / "plugins.cfg").write_text("[bed_mesh]\nhorizontal_move_z: 2\n")
+            with (tree.data / "user.cfg").open("a") as user_config:
+                user_config.write("\n[bed_mesh]\nhorizontal_move_z: 5\n")
             # Повторный выбор ссылок должен исправлять устаревшую цель.
             link = tree.mod / "base.cfg"
             link.unlink()
@@ -172,6 +222,7 @@ class ConfigTest(MatrixCase):
                 self.check_stock_overlay(clean_tree, directory)
             cfg, included = tree.load(directory)
             self.check_include_tree(tree, included, screen)
+            self.assertEqual(cfg.getfloat("bed_mesh", "horizontal_move_z"), 5.)
             if profile.repo == "z_ff5m":
                 toggle = "filament_switch_sensor e0_sensor"
                 motion = "filament_motion_sensor e0_sensor"
