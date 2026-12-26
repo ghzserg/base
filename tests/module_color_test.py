@@ -51,6 +51,7 @@ class ModuleColorTest(MatrixCase):
                         if not self.screen:
                             self.check_ifs(host, cfg, color, package, module_path, work)
                     else:
+                        self.check_c5_filament_types(module, color, work)
                         self.check_c5(host, color)
                         if not self.screen:
                             self.check_dock_lifecycle(host, cfg, directory, color, work)
@@ -206,6 +207,69 @@ class ModuleColorTest(MatrixCase):
             data.update_color_limit(1)
             self.assertEqual(data.get_values()["Ports"], [False])
             self.assertEqual(data.get_values()["Chan"], 0)
+
+    def check_c5_filament_types(self, module, color, work):
+        # Независимый от temp_defaults порядок индексов родного firmwareExe.
+        materials = (
+            "PLA", "PETG", "PLA-CF", "PETG-CF", "ABS", "ASA", "SILK", "PET-CF",
+            "PAHT-CF", "S-PAHT", "S-MULTI", "PA-CF", "HIPS", "PVA", "TPU-90A",
+            "TPU-95A", "TPU-64D", "BVOH", "ASA-CF", "ASA-GF", "ABS-GF",
+            "PPA-CF", "PPS-CF",
+        )
+        self.assertEqual(tuple(color.valid_types[:len(materials)]), materials)
+        filament = work / "filament.json"
+        backup = work / "filament.backup.json"
+        with patch.object(module, "FILAMENT_BACKUP", str(backup)), \
+                patch.object(module, "TYPECONFIG", str(work / "filament_types.json")), \
+                patch.object(color, "COLOR_MAPPING", {"ffffff": "White", "161616": "Black"}, create=True), \
+                patch.object(color, "_check_lanes"), patch.object(color, "_publish_lanes"):
+            for index, material in enumerate(materials):
+                with self.subTest(index=index, material=material):
+                    indices = [(index + slot) % len(materials) for slot in range(4)]
+                    data = {f"ex{slot}_filament_type": value for slot, value in enumerate(indices)}
+                    data.update({f"ex{slot}_filament_color": 0 for slot in range(4)})
+                    filament.write_text(json.dumps(data) + "\n/* Native configuration */")
+                    color._filament_json_mtime = None
+                    expected = [materials[value] for value in indices]
+                    self.assertEqual([slot["Material"] for slot in color.get_status(0)["slots"]], expected)
+                    status, detail = color.get_printer_data_detail()
+                    self.assertEqual(status, 200)
+                    self.assertEqual([slot["Material"] for slot in color.parse_printer_response(detail)], expected)
+                    if not self.screen:
+                        # Запись выполняется штатным файловым API только без родного экрана.
+                        slot = (index + 1) % 4
+                        status, result = color.set_printer_data_detail(slot + 1, material, "#161616")
+                        self.assertEqual(status, 200, result)
+                        data[f"ex{slot}_filament_type"] = index
+                        data[f"ex{slot}_filament_color"] = 1
+                        self.assertEqual(json.loads(filament.read_text().split("/*", 1)[0]), data)
+                        color._filament_json_mtime = None
+                        expected[slot] = material
+                        self.assertEqual([item["Material"] for item in color.get_status(0)["slots"]], expected)
+            # Родной экран использует 999 для отсутствующего типа.
+            filament.write_text(json.dumps({f"ex{i}_filament_type": value
+                                            for i, value in enumerate((999, -1, 1000, "11"))}))
+            color._filament_json_mtime = None
+            self.assertEqual([slot["Material"] for slot in color.get_status(0)["slots"]], ["PLA"] * 4)
+            if not self.screen:
+                backup.write_text(json.dumps({"ex0_filament_type": 17}))
+                color._filament_json_mtime = None
+                self.assertEqual(color.get_status(0)["slots"][0]["Material"], "BVOH")
+                status, _ = color.set_printer_data_detail(1, "PA-CF", "#161616")
+                self.assertIsNone(status)
+                backup.unlink()
+            for material, temperatures in (
+                ("PAHT-CF", (280, 310, 180)), ("BVOH", (210, 240, 110)),
+                ("ASA-CF", (290, 320, 190)), ("ASA-GF", (250, 280, 150)),
+                ("ABS-GF", (250, 280, 150)), ("PPA-CF", (290, 320, 190)),
+                ("PPS-CF", (290, 320, 190)),
+            ):
+                with self.subTest(material=material):
+                    profile = color.get_filament_config(material)
+                    self.assertEqual(tuple(profile[key] for key in ("temp", "temp_manual", "temp_wait")),
+                                     temperatures)
+        filament.unlink()
+        color._filament_json_mtime = None
 
     def check_c5(self, host, color):
         home, grab = ["PRESSED"] * 4, ["RELEASED"] * 4
