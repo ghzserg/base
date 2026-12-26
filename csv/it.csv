@@ -505,3 +505,5 @@ Switch to Z-Mod Klipper?;Passare a Klipper Z-Mod?
 Spaghetti detector control;Controllo del rilevatore di spaghetti
 Unknown Spaghetti action;Azione Spaghetti sconosciuta
 Spaghetti restart is not allowed during printing;Il riavvio di Spaghetti non è consentito durante la stampa
+Move the carriage after belt tensioning;Spostare il carrello dopo il tensionamento delle cinghie
+Invalid belt warmup parameters or travel limits;Parametri o limiti di movimento delle cinghie non validi

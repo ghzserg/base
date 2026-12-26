@@ -505,3 +505,5 @@ Switch to Z-Mod Klipper?;Z-Mod Klipper로 전환하시겠습니까?
 Spaghetti detector control;스파게티 감지기 제어
 Unknown Spaghetti action;알 수 없는 Spaghetti 동작
 Spaghetti restart is not allowed during printing;인쇄 중에는 Spaghetti를 재시작할 수 없습니다
+Move the carriage after belt tensioning;벨트 장력 조절 후 캐리지 이동
+Invalid belt warmup parameters or travel limits;벨트 길들이기 매개변수 또는 이동 범위가 잘못되었습니다

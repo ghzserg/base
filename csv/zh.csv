@@ -505,3 +505,5 @@ Switch to Z-Mod Klipper?;切换到 Z-Mod Klipper 吗？
 Spaghetti detector control;意面检测器控制
 Unknown Spaghetti action;未知的 Spaghetti 操作
 Spaghetti restart is not allowed during printing;打印期间不允许重启 Spaghetti
+Move the carriage after belt tensioning;皮带张紧后移动滑车
+Invalid belt warmup parameters or travel limits;皮带磨合参数或移动范围无效
